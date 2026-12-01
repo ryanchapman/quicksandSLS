@@ -268,6 +268,41 @@ enum FirewallRules {
         ]
     }
 
+    /// `Contents/Resources/sandboxer-shell`: the launcher points SHELL at this
+    /// script. Some apps build the environment for what they start from a
+    /// fresh `$SHELL -l -i -c env` that gets only HOME, PATH, SHELL, USER and
+    /// SSH_AUTH_SOCK. Claude Desktop does this for Claude Code sessions and
+    /// keeps only uppercase HTTP(S)_PROXY, so `curl http://…` (which reads
+    /// only lowercase http_proxy) would miss the proxy. The script sets the
+    /// firewall environment again, restores SHELL, then runs the real shell.
+    static func loginShellWrapper(_ link: FirewallLink) -> String {
+        func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let env = environment(link).map { name, value in
+            value.isEmpty ? "unset \(name)" : "export \(name)=\(quote(value))"
+        }.joined(separator: "\n")
+        return """
+        #!/bin/sh
+        # QuicksandSLS: login-shell wrapper (see FirewallRules.loginShellWrapper).
+        # Re-applies the firewall's proxy environment, then runs the real shell.
+        \(env)
+
+        shell=${QUICKSANDSLS_LOGIN_SHELL:-}
+        case "$shell" in /*) ;; *) shell= ;; esac
+        case "$shell" in */\(AppBuilder.shellName)) shell= ;; esac
+        if [ -z "$shell" ]; then
+            # Apps that start the shell pass on only a few variables, so ask
+            # the user database (the 10th field of `id -P`).
+            shell=$(/usr/bin/id -P 2>/dev/null | /usr/bin/cut -d: -f10)
+            case "$shell" in /*) ;; *) shell=/bin/zsh ;; esac
+        fi
+        [ -x "$shell" ] || shell=/bin/zsh
+        export QUICKSANDSLS_LOGIN_SHELL="$shell"
+        export SHELL="$shell"
+        exec "$shell" "$@"
+
+        """
+    }
+
     /// Chromium ignores proxy variables on macOS. `<-loopback>` sends even
     /// localhost through the proxy (the sandbox would block it otherwise).
     static func electronArgs(_ link: FirewallLink) -> [String] {

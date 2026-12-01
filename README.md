@@ -270,6 +270,15 @@ one, to a proxy on 127.0.0.1, and the proxy checks host names.
   and clears `NO_PROXY`. These come from `Contents/Resources/sandboxer-env`. Electron
   apps also get `--proxy-server` and `--proxy-bypass-list=<-loopback>`. A program
   that ignores these settings can't connect at all.
+- **Login shells:** some apps don't pass their own environment to what they start.
+  Instead they read it from a fresh `$SHELL -l -i -c env` that gets only `HOME`, `PATH`,
+  `SHELL`, `USER` and `SSH_AUTH_SOCK`. Claude Desktop does this for Claude Code sessions
+  and then adds only uppercase `HTTP_PROXY`/`HTTPS_PROXY`. curl reads only lowercase
+  `http_proxy`, so `curl http://…` would skip the proxy and be blocked. So the launcher
+  also points `SHELL` at `Contents/Resources/sandboxer-shell`. That script sets the
+  firewall environment again, restores `SHELL`, and runs your real shell: the
+  launcher's `$SHELL`, or your account's shell from `id -P`. Nothing outside the copy
+  changes. The copy's policy can't modify the script, because it's in the bundle.
 - **The proxy** is `QuicksandSLS --firewall`, run by the LaunchAgent
   `local.quicksandsls.firewall` from the installed copy of QuicksandSLS. On each port it
   speaks HTTP `CONNECT`, plain `http://` requests (one per connection) and SOCKS5. It

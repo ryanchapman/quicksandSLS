@@ -16,6 +16,8 @@
 //   Contents/Resources/sandboxer-args      <- optional launch arguments, one per line
 //   Contents/Resources/sandboxer-env       <- optional NAME=VALUE environment
 //     (the firewall's proxy settings); an empty VALUE unsets NAME
+//   Contents/Resources/sandboxer-shell     <- optional login-shell wrapper; when
+//     present, SHELL points at it (see the end of main)
 //
 // Helper mode (Electron/Chromium helpers):
 //   <App>/Contents/Frameworks/<Helper>.app/Contents/Resources/sandboxer-helper
@@ -54,6 +56,7 @@
 #define PARAMS_NAME "sandboxer-params"
 #define ARGS_NAME "sandboxer-args"
 #define ENV_NAME "sandboxer-env"
+#define SHELL_NAME "sandboxer-shell"
 #define HELPER_MARKER "sandboxer-helper"
 #define CHROMIUM_PARAMS_NAME "sandboxer-chromium-params"
 #define MAX_LIST 256
@@ -353,6 +356,24 @@ int main(int argc, char *argv[]) {
     // Environment for the app and everything it starts (firewall proxy).
     snprintf(path, sizeof(path), "%s/Resources/%s", main_contents, ENV_NAME);
     env_from_file(path, home);
+
+    // Login-shell wrapper (written with the firewall's environment). Apps
+    // that read their environment from `$SHELL -l -i -c env` (Claude Desktop
+    // for Claude Code; VS Code does the same) pass on only a few variables,
+    // so the proxy settings above would be lost. Pointing SHELL at the
+    // wrapper makes that shell re-apply them before running the real shell.
+    if (!is_helper) {
+        char wrapper[PATH_MAX];
+        snprintf(wrapper, sizeof(wrapper), "%s/Resources/%s", main_contents, SHELL_NAME);
+        if (access(wrapper, X_OK) == 0) {
+            const char *shell = getenv("SHELL");
+            const char *slash = shell ? strrchr(shell, '/') : NULL;
+            int is_wrapper = slash && strcmp(slash + 1, SHELL_NAME) == 0;
+            if (!shell || shell[0] != '/' || is_wrapper) shell = pw && pw->pw_shell ? pw->pw_shell : NULL;
+            if (shell && shell[0] == '/') setenv("QUICKSANDSLS_LOGIN_SHELL", shell, 1);
+            setenv("SHELL", wrapper, 1);
+        }
+    }
 
     execv(args[0], args);
     fprintf(stderr, "quicksandsls launcher: exec sandbox-exec failed: %s\n", strerror(errno));

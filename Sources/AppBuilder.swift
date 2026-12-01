@@ -19,6 +19,7 @@ enum AppBuilder {
     static let helperMarkerName = "sandboxer-helper"
     static let chromiumParamsName = "sandboxer-chromium-params"
     static let envName = "sandboxer-env"
+    static let shellName = "sandboxer-shell"
 
     /// Parameters the launcher always passes (see Launcher/launcher.c).
     static let builtInParams: Set<String> = ["APP_BUNDLE", "EXECUTABLE", "HOME", "TMPDIR", "USER"]
@@ -260,10 +261,14 @@ enum AppBuilder {
         }
 
         let envDest = resources.appendingPathComponent(envName)
-        if fm.fileExists(atPath: envDest.path) { try fm.removeItem(at: envDest) }
+        let shellDest = resources.appendingPathComponent(shellName)
+        for dest in [envDest, shellDest] where fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
         if let firewall {
             let env = FirewallRules.environment(firewall).map { "\($0.0)=\($0.1)" }.joined(separator: "\n") + "\n"
             try env.write(to: envDest, atomically: true, encoding: .utf8)
+            // Login shells started by the copy get the same environment.
+            try FirewallRules.loginShellWrapper(firewall).write(to: shellDest, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shellDest.path)
             log("Firewall: all connections go through 127.0.0.1:\(firewall.port)"
                 + (firewall.blockDNS ? "; DNS lookups blocked" : ""))
         } else {
