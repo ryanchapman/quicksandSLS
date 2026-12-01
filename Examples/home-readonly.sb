@@ -1,0 +1,8 @@
+(version 1)
+; Allow everything, but the app may only write inside its own
+; Library folders and temp dir — not the rest of your home folder.
+(allow default)
+(deny file-write* (subpath (param "HOME")))
+(allow file-write*
+  (subpath (string-append (param "HOME") "/Library"))
+  (subpath (param "TMPDIR")))

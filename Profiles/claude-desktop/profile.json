@@ -1,0 +1,42 @@
+{
+  "name": "Claude Desktop",
+  "description": "Writes only to its own folders and your source tree. Blocks browser data, SSH and AWS keys, GitHub credentials, the login keychain and 1Password.",
+  "bundleIDs": [
+    "com.anthropic.claudefordesktop"
+  ],
+  "policy": "policy.sb",
+  "params": {
+    "SRC_ROOT": "~/src",
+    "WORKSPACE": "~/src"
+  },
+  "launchArgs": [
+    "--no-sandbox",
+    "--user-data-dir=$HOME/Library/Application Support/Claude-Sandboxed"
+  ],
+  "chromiumHelpers": true,
+  "keychain": {
+    "path": "~/Library/Keychains/claude-sandboxed.keychain-db",
+    "service": "Claude Safe Storage",
+    "account": "Claude Key",
+    "mockArgument": "--use-mock-keychain"
+  },
+  "update": {
+    "feed": "https://api.anthropic.com/api/desktop/darwin/{arch}/squirrel/update?device_id={device_id}&version={version}&os_version={os_version}",
+    "downloadHosts": [
+      "downloads.claude.ai"
+    ],
+    "teamID": "Q6L2SF6YDW"
+  },
+  "appSettings": [
+    {
+      "file": "$HOME/Library/Application Support/Claude-Sandboxed-3p/configLibrary/5a4d8b0e-6f2c-4c1e-9b7a-73616e64626f.json",
+      "key": "disableAutoUpdates",
+      "value": true
+    },
+    {
+      "file": "$HOME/Library/Application Support/Claude-Sandboxed-3p/configLibrary/_meta.json",
+      "key": "appliedId",
+      "value": "5a4d8b0e-6f2c-4c1e-9b7a-73616e64626f"
+    }
+  ]
+}

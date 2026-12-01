@@ -1,0 +1,30 @@
+{
+  "name": "Superego",
+  "description": "Writes only to its own folders (including ~/.superego) and your source tree. Blocks browser data, SSH and AWS keys, GitHub credentials, the login keychain and 1Password.",
+  "bundleIDs": [
+    "com.githubnext.superego"
+  ],
+  "policy": "policy.sb",
+  "params": {
+    "SRC_ROOT": "~/src",
+    "WORKSPACE": "~/src"
+  },
+  "launchArgs": [
+    "--no-sandbox",
+    "--user-data-dir=$HOME/Library/Application Support/Superego-Sandboxed"
+  ],
+  "chromiumHelpers": true,
+  "keychain": {
+    "path": "~/Library/Keychains/superego-sandboxed.keychain-db",
+    "service": "Superego Safe Storage",
+    "account": "Superego Key",
+    "mockArgument": "--use-mock-keychain"
+  },
+  "update": {
+    "feed": "https://github.com/githubnext/superego/releases/latest/download/update.json",
+    "downloadHosts": [
+      "github.com"
+    ],
+    "teamID": "DDB8SQMXS9"
+  }
+}

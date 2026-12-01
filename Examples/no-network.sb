@@ -1,0 +1,6 @@
+(version 1)
+; Allow everything except network access.
+(allow default)
+(deny network*)
+; Unix-domain sockets are still needed for talking to system services.
+(allow network* (remote unix-socket))

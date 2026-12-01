@@ -1,0 +1,161 @@
+;; ------------------------------------------------------------------
+;;  Superego — QuicksandSLS built-in profile (Profiles/superego).
+;;  Copied from Profiles/claude-desktop/policy.sb; Superego's state lives
+;;  in ~/.superego instead of ~/.claude.
+;;
+;;  Strategy: block writes to the home folder except for the app's own
+;;  state folders and the source tree, and block reads and writes of
+;;  sensitive data: browser storage, SSH and AWS keys, GitHub credentials,
+;;  the login keychain and 1Password.
+;;
+;;  profile.json supplies the settings this policy relies on:
+;;  --no-sandbox     Chromium can't apply its own sandbox inside this one.
+;;                   QuicksandSLS applies Chromium's renderer/GPU/network/audio
+;;                   profiles to those helpers instead, each followed by every
+;;                   restriction in this file.
+;;  --user-data-dir  The copy gets its own profile folder, Superego-Sandboxed,
+;;                   so it doesn't share or fight over the profile of a
+;;                   normal Superego app that may be running.
+;;  Keychain         The app may use ONE keychain of its own,
+;;                   ~/Library/Keychains/superego-sandboxed.keychain-db, holding
+;;                   only its "Superego Safe Storage" entry. Without that entry,
+;;                   QuicksandSLS adds --use-mock-keychain (a fixed built-in key)
+;;                   so the app doesn't hang at startup.
+;;
+;;  Parameters: HOME, TMPDIR (supplied by QuicksandSLS), SRC_ROOT, WORKSPACE.
+;; ------------------------------------------------------------------
+(version 1)
+
+(allow default)
+
+;;; Homedir-relative path filters (from Apple's pattern)
+(define (home-subpath home-relative-subpath)
+  (subpath (string-append (param "HOME") home-relative-subpath)))
+
+(define (home-literal home-relative-literal)
+  (literal (string-append (param "HOME") home-relative-literal)))
+
+(define (home-regex home-relative-regex)
+  (regex (string-append "^" (regex-quote (param "HOME")) home-relative-regex)))
+
+(define (workspace-subpath workspace-relative-subpath)
+  (subpath (string-append (param "WORKSPACE") workspace-relative-subpath)))
+
+;; ══════════════════════════════════════════════════════════════════
+;; HOME DIRECTORY — block writes by default, then allow required paths
+;; ══════════════════════════════════════════════════════════════════
+(deny file-write* (home-subpath ""))
+
+;; Source trees are the only general-purpose read/write workspace.
+(allow file-read* file-write* file-map-executable
+  (subpath (param "SRC_ROOT")))
+
+;; Short-lived state.
+(allow file-read* file-write* file-map-executable
+  (subpath (param "TMPDIR")))
+
+;; Superego keeps its configuration and state here.
+;; This explicit exception must remain outside the workspace.
+(allow file-read* file-write*
+  (home-subpath "/.superego"))
+
+;; Superego app state. The profile lives in its own folder (see the
+;; --user-data-dir launch argument); the rest is keyed by its bundle ID.
+(allow file-read* file-write*
+  (home-subpath "/Library/Application Support/Superego-Sandboxed")
+  (home-subpath "/Library/Caches/com.githubnext.superego")
+  (home-subpath "/Library/HTTPStorages/com.githubnext.superego")
+  (home-regex "/Library/HTTPStorages/com\\.githubnext\\.superego\\.binarycookies.*$")
+  (home-subpath "/Library/Logs/Superego")
+  (home-subpath "/Library/Saved Application State/com.githubnext.superego.savedState")
+  (home-regex "/Library/Preferences/com\\.githubnext\\.superego\\.plist.*$"))
+
+;; Neovim's Ctrl-G editor session persists its state, cache, plugins, and
+;; installed tools in these standard XDG directories.
+(allow file-read* file-write*
+  (home-subpath "/.local/state/nvim")
+  (home-subpath "/.cache/nvim")
+  (home-subpath "/.local/share/nvim"))
+
+;; Gradle uses this cache for distributions, dependencies, and build state.
+(allow file-read* file-write*
+  (home-subpath "/.gradle"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Web browser storage (cookies, local storage, IndexedDB,
+;;        saved passwords, history, session data)
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  ;; Chromium-based browsers
+  (home-subpath "/Library/Application Support/Google/Chrome")
+  (home-subpath "/Library/Application Support/Chromium")
+  (home-subpath "/Library/Application Support/BraveSoftware")
+  (home-subpath "/Library/Application Support/Microsoft Edge")
+  (home-subpath "/Library/Application Support/Arc")
+  (home-subpath "/Library/Application Support/Vivaldi")
+  (home-subpath "/Library/Application Support/com.operasoftware.Opera")
+  (home-subpath "/Library/Application Support/com.operasoftware.OperaGX")
+  (home-subpath "/Library/Application Support/Opera Software")
+  (home-subpath "/Library/Application Support/Yandex/YandexBrowser")
+  (home-subpath "/Library/Application Support/Sidekick")
+  ;; Firefox-based browsers
+  (home-subpath "/Library/Application Support/Firefox")
+  (home-subpath "/Library/Application Support/Waterfox")
+  (home-subpath "/Library/Application Support/librewolf")
+  (home-subpath "/Library/Application Support/Floorp")
+  (home-subpath "/Library/Application Support/zen")
+  (home-subpath "/Library/Application Support/TorBrowser-Data")
+  (home-subpath "/Library/Application Support/Mullvad/mullvadbrowser")
+  ;; Safari / WebKit-based browsers
+  (home-subpath "/Library/Safari")
+  (home-subpath "/Library/WebKit")
+  (home-subpath "/Library/Containers/com.apple.Safari")
+  (home-subpath "/Library/Application Support/Orion")
+  ;; Container-sandboxed browsers
+  (home-subpath "/Library/Containers/com.duckduckgo.macos.browser")
+  (home-subpath "/Library/Containers/org.torproject.torbrowser")
+  ;; System-level cookies
+  (home-subpath "/Library/Cookies"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — SSH keys
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.ssh"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — AWS credentials
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.aws"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — GitHub credentials
+;; ══════════════════════════════════════════════════════════════════
+;; gh CLI stores tokens in the login keychain. The keychain service
+;; (securityd) is reachable so the app can use its own keychain below, but
+;; keychain contents are read from the keychain FILES in-process, and those
+;; stay blocked: with this policy a sandboxed process can't find entries in
+;; the login keychain.
+;; Also deny file access to keychain db and on-disk fallback
+(deny file-read* file-write*
+  (literal "/Library/Keychains/System.keychain")
+  (home-subpath "/Library/Keychains")
+  (home-literal "/.git-credentials"))
+
+;; The one keychain this app may use (and the temp files macOS writes when
+;; saving it, plus the lock files it uses while doing so).
+(allow file-read* file-write*
+  (home-regex "/Library/Keychains/superego-sandboxed\\.keychain-db[^/]*$")
+  (home-regex "/Library/Keychains/\\.fl[0-9A-F]+$"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — 1Password vaults
+;; ══════════════════════════════════════════════════════════════════
+;; Vault sqlite db and IPC socket (op CLI → app communication)
+;; Use regex to match any Team ID prefix (currently 2BUA8C4S2C)
+(deny file-read* file-write*
+  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password"))
+;; Mach service used by 1Password app/extension
+(deny mach-lookup
+  (global-name-prefix "com.1password"))
