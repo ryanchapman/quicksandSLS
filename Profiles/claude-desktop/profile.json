@@ -14,6 +14,7 @@
     "--user-data-dir=$HOME/Library/Application Support/Claude-Sandboxed"
   ],
   "chromiumHelpers": true,
+  "keepSignature": true,
   "keychain": {
     "path": "~/Library/Keychains/claude-sandboxed.keychain-db",
     "service": "Claude Safe Storage",

@@ -19,6 +19,15 @@
 //   Contents/Resources/sandboxer-shell     <- optional login-shell wrapper; when
 //     present, SHELL points at it (see the end of main)
 //
+// Signature-keeping layout (main app only): when
+//   Contents/Resources/sandboxer-target
+// exists, it holds a path relative to Contents, e.g.
+//   Helpers/Claude.app/Contents/MacOS/Claude
+// and that is run instead of "Sandboxed <Exec>". The original app sits there
+// untouched, so its own signature, entitlements and provisioning profile stay
+// valid (needed for e.g. Secure Enclave keys and keychain access groups).
+// Its helpers then run inside this same sandbox: no helper stubs.
+//
 // Helper mode (Electron/Chromium helpers):
 //   <App>/Contents/Frameworks/<Helper>.app/Contents/Resources/sandboxer-helper
 // marks a helper. It holds the helper's bundle ID. The main policy lets the
@@ -57,6 +66,7 @@
 #define ARGS_NAME "sandboxer-args"
 #define ENV_NAME "sandboxer-env"
 #define SHELL_NAME "sandboxer-shell"
+#define TARGET_NAME "sandboxer-target"
 #define HELPER_MARKER "sandboxer-helper"
 #define CHROMIUM_PARAMS_NAME "sandboxer-chromium-params"
 #define MAX_LIST 256
@@ -252,7 +262,6 @@ int main(int argc, char *argv[]) {
     char original[PATH_MAX];
     const char *base = strrchr(self, '/') + 1;
     snprintf(original, sizeof(original), "%.*s%s%s", (int)(base - self), self, ORIG_PREFIX, base);
-    if (access(original, X_OK) != 0) fail("original executable missing");
 
     // Helper or main app?
     char marker[PATH_MAX];
@@ -271,6 +280,18 @@ int main(int argc, char *argv[]) {
     char bundle_dir[PATH_MAX];
     strlcpy(bundle_dir, main_contents, sizeof(bundle_dir));
     chop(bundle_dir);
+
+    if (!is_helper) {
+        char target_file[PATH_MAX];
+        snprintf(target_file, sizeof(target_file), "%s/Resources/%s", main_contents, TARGET_NAME);
+        char *target = read_line(target_file);
+        if (target) {
+            if (target[0] == '/' || strstr(target, "..")) fail("invalid sandboxer-target");
+            snprintf(original, sizeof(original), "%s/%s", main_contents, target);
+            free(target);
+        }
+    }
+    if (access(original, X_OK) != 0) fail("original executable missing");
 
     const char *type = is_helper ? helper_type(argc, argv) : NULL;
     char policy[PATH_MAX];

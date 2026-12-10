@@ -7,8 +7,87 @@ import Foundation
 /// and the firewall agent:
 ///   QuicksandSLS --firewall                  (run by local.quicksandsls.firewall)
 ///   QuicksandSLS --install-firewall-agent
+/// and, to build a copy without the window (no firewall, no update agent):
+///   QuicksandSLS --build <profile-id> <original.app> <output.app>
+/// and to rebuild an existing copy from a local original with its own saved
+/// settings (firewall, updates, parameters), optionally switching it to the
+/// signature-keeping layout:
+///   QuicksandSLS --rebuild <copy.app> <original.app> [--keep-signature]
 @main
 enum Main {
+    static func rebuildCopy(_ args: [String]) -> Never {
+        let keep = args.contains("--keep-signature")
+        let paths = args.filter { $0 != "--keep-signature" }
+        guard paths.count == 2 else {
+            print("usage: QuicksandSLS --rebuild <copy.app> <original.app> [--keep-signature]")
+            exit(64)
+        }
+        let copy = URL(fileURLWithPath: paths[0]).standardizedFileURL
+        let original = URL(fileURLWithPath: paths[1])
+        let log: AppBuilder.Log = { print($0) }
+        do {
+            var recipe = try BuildRecipe.read(from: copy)
+            if keep { recipe.keepSignature = true }
+            let info = try AppBuilder.inspect(app: original)
+            guard !info.alreadyWrapped else { throw BuildError("\(original.path) is a sandboxed copy, not an original") }
+            guard info.bundleID == recipe.sourceBundleID else {
+                throw BuildError("\(original.lastPathComponent) is \(info.bundleID), but the copy was built from \(recipe.sourceBundleID)")
+            }
+            if Updater.isRunning(copy) { throw BuildError("Quit \(copy.deletingPathExtension().lastPathComponent) first.") }
+            let ready = Updater.cacheDir.appendingPathComponent(Updater.slug(for: copy))
+                .appendingPathComponent("rebuild/\(copy.lastPathComponent)")
+            try Updater.rebuild(copy: copy, from: original, version: info.version, recipe: recipe,
+                                into: ready, log: log)
+            if Updater.isRunning(copy) { throw BuildError("\(copy.lastPathComponent) was opened meanwhile; quit it and run this again.") }
+            _ = try FileManager.default.replaceItemAt(copy, withItemAt: ready)
+            log("Installed → \(copy.path)")
+            exit(0)
+        } catch {
+            print("Error: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    static func buildFromProfile(_ args: [String]) -> Never {
+        guard args.count == 3 else {
+            print("usage: QuicksandSLS --build <profile-id> <original.app> <output.app>")
+            exit(64)
+        }
+        guard let profile = Profile.builtIn().first(where: { $0.id == args[0] }) else {
+            print("No built-in profile \"\(args[0])\". Profiles: "
+                  + Profile.builtIn().map(\.id).joined(separator: ", "))
+            exit(64)
+        }
+        guard let launcher = Bundle.main.url(forResource: "sandboxer-launcher", withExtension: nil) else {
+            print("Launcher stub missing from QuicksandSLS.app")
+            exit(1)
+        }
+        let app = URL(fileURLWithPath: args[1])
+        let output = URL(fileURLWithPath: args[2])
+        let log: AppBuilder.Log = { print($0) }
+        do {
+            let info = try AppBuilder.inspect(app: app)
+            var launchArgs = profile.spec.launchArgs
+            if let keychain = profile.spec.keychain, !keychain.entryExists() {
+                launchArgs.append(keychain.mockArgument)
+            }
+            let keep = profile.spec.keepSignature ?? false
+            var recipe = BuildRecipe(sourceBundleID: info.bundleID, sourceVersion: info.version,
+                                     profileID: profile.id, params: profile.spec.params,
+                                     launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
+                                     update: nil, appSettings: profile.spec.appSettings ?? [])
+            recipe.keepSignature = keep
+            try AppBuilder.build(app: app, policy: profile.policyURL, params: profile.spec.params,
+                                 launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
+                                 keepSignature: keep, recipe: recipe, output: output,
+                                 launcher: launcher, log: log)
+            exit(0)
+        } catch {
+            print("Error: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
     static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         if args.first == "--firewall" { FirewallAgent.run() }
@@ -21,6 +100,8 @@ enum Main {
                 exit(1)
             }
         }
+        if args.first == "--build" { buildFromProfile(Array(args.dropFirst())) }
+        if args.first == "--rebuild" { rebuildCopy(Array(args.dropFirst())) }
         guard let command = args.first, command.hasPrefix("--"), command != "--",
               ["--update", "--install-agent", "--uninstall-agent"].contains(command) else {
             QuicksandSLSApp.main()

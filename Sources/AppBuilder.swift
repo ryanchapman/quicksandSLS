@@ -20,6 +20,20 @@ enum AppBuilder {
     static let chromiumParamsName = "sandboxer-chromium-params"
     static let envName = "sandboxer-env"
     static let shellName = "sandboxer-shell"
+    /// Signature-keeping copies: the untouched original lives at
+    /// Contents/Helpers/<App>.app and this file names its executable,
+    /// relative to Contents (see Launcher/launcher.c).
+    static let targetName = "sandboxer-target"
+
+    /// The untouched original inside a signature-keeping copy, if it is one.
+    static func nestedOriginal(in copy: URL) -> URL? {
+        let target = copy.appendingPathComponent("Contents/Resources/\(targetName)")
+        guard let line = try? String(contentsOf: target, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              let range = line.range(of: ".app/") else { return nil }
+        return copy.appendingPathComponent("Contents")
+            .appendingPathComponent(String(line[..<range.lowerBound]) + ".app")
+    }
 
     /// Parameters the launcher always passes (see Launcher/launcher.c).
     static let builtInParams: Set<String> = ["APP_BUNDLE", "EXECUTABLE", "HOME", "TMPDIR", "USER"]
@@ -53,14 +67,16 @@ enum AppBuilder {
         guard FileManager.default.isExecutableFile(atPath: execURL.path) else {
             throw BuildError("Main executable Contents/MacOS/\(exec) is missing or not executable")
         }
-        let wrapped = FileManager.default.fileExists(
-            atPath: execURL.deletingLastPathComponent().appendingPathComponent(originalName(exec)).path)
+        let nested = nestedOriginal(in: url)
+        let wrapped = nested != nil
+            || FileManager.default.fileExists(
+                atPath: execURL.deletingLastPathComponent().appendingPathComponent(originalName(exec)).path)
             || FileManager.default.fileExists(atPath: execURL.path + ".sandboxer-orig")  // older QuicksandSLS
         let name = (plist["CFBundleDisplayName"] as? String)
             ?? (plist["CFBundleName"] as? String)
             ?? url.deletingPathExtension().lastPathComponent
         let electron = FileManager.default.fileExists(
-            atPath: url.appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
+            atPath: (nested ?? url).appendingPathComponent("Contents/Frameworks/Electron Framework.framework").path)
         return AppInfo(url: url, name: name,
                        bundleID: plist["CFBundleIdentifier"] as? String ?? "?",
                        version: plist["CFBundleShortVersionString"] as? String ?? "0",
@@ -133,7 +149,7 @@ enum AppBuilder {
 
     static func build(app: URL, policy: URL, params: [String: String] = [:],
                       launchArgs: [String] = [], chromiumHelpers: Bool = false,
-                      recipe: BuildRecipe? = nil,
+                      keepSignature: Bool = false, recipe: BuildRecipe? = nil,
                       output: URL, launcher: URL, log: Log) throws {
         let fm = FileManager.default
         let info = try inspect(app: app)
@@ -156,7 +172,8 @@ enum AppBuilder {
             throw BuildError("Sandbox policy does not compile:\n\(why)")
         }
 
-        if let ents = try? run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path]),
+        if !keepSignature,
+           let ents = try? run("/usr/bin/codesign", ["-d", "--entitlements", "-", "--xml", app.path]),
            ents.out.contains("com.apple.security.app-sandbox") {
             log("Note: the original uses the App Sandbox entitlement. Re-signing strips it, so your policy replaces Apple's container sandbox.")
         }
@@ -166,20 +183,24 @@ enum AppBuilder {
             try fm.trashItem(at: output, resultingItemURL: nil)
         }
 
-        log("Copying \(app.lastPathComponent)…")
-        // Not ditto: it tries to copy BSD flags, and apps under /System carry
-        // the SIP "restricted" flag, which cannot be set on a copy.
-        try runChecked("/bin/cp", ["-R", app.path, output.path])
-
         let macos = output.appendingPathComponent("Contents/MacOS")
         let exec = macos.appendingPathComponent(info.executable)
-        let orig = macos.appendingPathComponent(originalName(info.executable))
-        log("Installing launcher in place of \(info.executable)…")
-        try fm.moveItem(at: exec, to: orig)
-        try fm.copyItem(at: launcher, to: exec)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exec.path)
-
         let resources = output.appendingPathComponent("Contents/Resources")
+        if keepSignature {
+            try buildShell(app: app, info: info, output: output, launcher: launcher, log: log)
+        } else {
+            log("Copying \(app.lastPathComponent)…")
+            // Not ditto: it tries to copy BSD flags, and apps under /System carry
+            // the SIP "restricted" flag, which cannot be set on a copy.
+            try runChecked("/bin/cp", ["-R", app.path, output.path])
+
+            let orig = macos.appendingPathComponent(originalName(info.executable))
+            log("Installing launcher in place of \(info.executable)…")
+            try fm.moveItem(at: exec, to: orig)
+            try fm.copyItem(at: launcher, to: exec)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exec.path)
+        }
+
         try fm.createDirectory(at: resources, withIntermediateDirectories: true)
         let policyDest = resources.appendingPathComponent(policyName)
         if fm.fileExists(atPath: policyDest.path) { try fm.removeItem(at: policyDest) }
@@ -189,7 +210,7 @@ enum AppBuilder {
 
         var helperApps: [URL] = []
         var helperExecutables: [String] = []
-        if chromiumHelpers && info.isElectron {
+        if chromiumHelpers && info.isElectron && !keepSignature {
             (helperApps, helperExecutables) = try wrapHelpers(app: app, output: output,
                                                               mainBundleID: info.bundleID,
                                                               launcher: launcher, log: log)
@@ -208,8 +229,63 @@ enum AppBuilder {
         // flag; otherwise Gatekeeper rejects the ad-hoc signature as "damaged".
         _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", output.path])
 
-        try sign(output, helperApps: helperApps, log: log)
+        try sign(output, helperApps: helperApps, keepSignature: keepSignature, log: log)
         log("Done → \(output.path)")
+    }
+
+    /// Signature-keeping layout: a small bundle with the original's Info.plist
+    /// and icon, the launcher as its executable, and the original, untouched,
+    /// at Contents/Helpers/<App>.app. The original keeps its own signature,
+    /// entitlements and provisioning profile, so features tied to them (Secure
+    /// Enclave keys, keychain access groups) keep working. The price: helpers
+    /// can't be wrapped (that would change the original), so they run under
+    /// the main policy, which they inherit, instead of Chromium's per-type
+    /// profiles plus yours.
+    static func buildShell(app: URL, info: AppInfo, output: URL, launcher: URL, log: Log) throws {
+        let fm = FileManager.default
+        let contents = output.appendingPathComponent("Contents")
+        let helpers = contents.appendingPathComponent("Helpers")
+        let macos = contents.appendingPathComponent("MacOS")
+        let resources = contents.appendingPathComponent("Resources")
+        for dir in [helpers, macos, resources] { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+
+        let nested = helpers.appendingPathComponent(app.lastPathComponent)
+        log("Copying \(app.lastPathComponent) unchanged into Contents/Helpers…")
+        try runChecked("/bin/cp", ["-R", app.path, nested.path])
+        _ = try? run("/usr/bin/xattr", ["-dr", "com.apple.quarantine", nested.path])
+        let check = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", nested.path])
+        if check.status != 0 {
+            throw BuildError("The original's signature doesn't verify, so there's nothing to keep:\n\(check.err)")
+        }
+        log("The original's own signature verifies and is kept.")
+
+        let source = app.appendingPathComponent("Contents")
+        try fm.copyItem(at: source.appendingPathComponent("Info.plist"),
+                        to: contents.appendingPathComponent("Info.plist"))
+        let pkgInfo = source.appendingPathComponent("PkgInfo")
+        if fm.fileExists(atPath: pkgInfo.path) {
+            try fm.copyItem(at: pkgInfo, to: contents.appendingPathComponent("PkgInfo"))
+        }
+        // The icon: CFBundleIconFile (an .icns) and/or the asset catalog.
+        var icons = ["Assets.car"]
+        if let data = try? Data(contentsOf: source.appendingPathComponent("Info.plist")),
+           let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+           let icon = plist["CFBundleIconFile"] as? String, !icon.isEmpty {
+            icons.append(icon.hasSuffix(".icns") ? icon : icon + ".icns")
+        }
+        for icon in icons {
+            let from = source.appendingPathComponent("Resources/\(icon)")
+            if fm.fileExists(atPath: from.path) {
+                try fm.copyItem(at: from, to: resources.appendingPathComponent(icon))
+            }
+        }
+
+        let exec = macos.appendingPathComponent(info.executable)
+        try fm.copyItem(at: launcher, to: exec)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: exec.path)
+        try "Helpers/\(app.lastPathComponent)/Contents/MacOS/\(info.executable)\n"
+            .write(to: resources.appendingPathComponent(targetName), atomically: true, encoding: .utf8)
+        log("Launcher runs Contents/Helpers/\(app.lastPathComponent) under the policy; its helpers inherit it.")
     }
 
     /// Writes everything the launcher reads (policies, parameters, launch
@@ -281,15 +357,29 @@ enum AppBuilder {
     /// answers stick. Falls back to ad hoc if the certificate can't be set up.
     /// Helper stubs start outside the app's sandbox, so they get the hardened
     /// runtime: dyld then ignores DYLD_* injection.
-    static func sign(_ copy: URL, helperApps: [URL], log: Log) throws {
+    /// A signature-keeping copy signs only its own launcher bundle: never
+    /// --deep, which would re-sign the original nested inside it.
+    static func sign(_ copy: URL, helperApps: [URL], keepSignature: Bool = false, log: Log) throws {
+        func signWith(_ identity: [String]) throws {
+            if keepSignature {
+                try runChecked("/usr/bin/codesign", ["--force", "--options", "runtime"] + identity + [copy.path])
+            } else {
+                try signAll(copy, helperApps: helperApps, identity: identity)
+            }
+        }
         let done: Bool? = try SigningIdentity.withIdentity(log: log) { hash, keychain in
-            log("Re-signing with \"\(SigningIdentity.commonName)\"…")
-            try signAll(copy, helperApps: helperApps, identity: ["--keychain", keychain, "--sign", hash])
+            log("Re-signing\(keepSignature ? " the launcher" : "") with \"\(SigningIdentity.commonName)\"…")
+            try signWith(["--keychain", keychain, "--sign", hash])
             return true
         }
         if done == nil {
-            log("Re-signing (ad hoc)…")
-            try signAll(copy, helperApps: helperApps, identity: ["--sign", "-"])
+            log("Re-signing\(keepSignature ? " the launcher" : "") (ad hoc)…")
+            try signWith(["--sign", "-"])
+        }
+        if keepSignature, let nested = nestedOriginal(in: copy) {
+            let team = try? run("/usr/bin/codesign", ["-dv", nested.path])
+            let line = team?.err.split(separator: "\n").first { $0.hasPrefix("TeamIdentifier=") }
+            log("The original inside keeps its own signature (\(line.map(String.init) ?? "team unknown")).")
         }
         let verify = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", copy.path])
         if verify.status == 0 {
@@ -353,7 +443,7 @@ enum AppBuilder {
                               helperExecutables: helperExecutables, firewall: recipe.firewall, log: log)
         try recipe.write(to: resources)
         for setting in recipe.appSettings { try setting.apply(log: log) }
-        try sign(copy, helperApps: helperApps, log: log)
+        try sign(copy, helperApps: helperApps, keepSignature: nestedOriginal(in: copy) != nil, log: log)
         log("Done. The changes apply the next time you open \(copy.deletingPathExtension().lastPathComponent).")
     }
 

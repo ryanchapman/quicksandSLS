@@ -12,6 +12,9 @@ struct BuildRecipe: Codable {
     var params: [String: String]
     var launchArgs: [String]
     var chromiumHelpers: Bool
+    /// Keep the original untouched inside the copy, with its own signature
+    /// (AppBuilder.buildShell). Missing in recipes from before this existed.
+    var keepSignature: Bool?
     var update: Profile.Update?
     var appSettings: [Profile.AppSetting]
     /// The network firewall, if the copy has one.

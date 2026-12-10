@@ -208,6 +208,28 @@ QuicksandSLS --uninstall-agent <copy.app>
 
 Updates keep the copy's signing identity, so keychain answers carry over.
 
+## Keeping the app's own signature
+
+Re-signing drops the original's entitlements and provisioning profile. Apps that need them
+break in the copy. Claude Desktop keeps a Secure Enclave device key in its keychain access
+group, and without it the server keeps asking you to sign in again (`[device-registry]
+enclave key unavailable` in `~/Library/Logs/Claude/main.log`).
+
+**Keep the app's own signature** (on by default for the Claude Desktop profile) builds the
+copy differently. The original goes, untouched, into `Contents/Helpers/<App>.app`. The copy
+itself holds only the original's Info.plist and icon, the launcher, and the sandbox files.
+`Contents/Resources/sandboxer-target` tells the launcher which executable to run. Only this
+outer bundle is signed, never `--deep`, so the original's signature stays valid. The price:
+helpers can't be wrapped, so they run under your policy (which they inherit) instead of
+Chromium's per-type profiles plus yours. The debug log's "copies only" filter also misses
+these processes, because they keep their original names.
+
+To build one from the terminal (no firewall, no update agent):
+
+```sh
+QuicksandSLS --build claude-desktop /Applications/Claude.app "/Applications/Claude (Sandboxed).app"
+```
+
 ## Giving the copy one keychain entry
 
 A sandbox can't pick out single keychain entries: it can only allow or block keychain

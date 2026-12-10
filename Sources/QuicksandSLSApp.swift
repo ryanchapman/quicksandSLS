@@ -41,6 +41,8 @@ final class Model: ObservableObject {
     @Published var launchArgs = ""
     /// Electron apps: give helper processes Chromium's per-process profiles.
     @Published var chromiumHelpers = true
+    /// Keep the original untouched (with its own signature) inside the copy.
+    @Published var keepSignature = false
 
     /// Built-in profiles, and the one in use (nil = a custom policy file).
     let profiles = Profile.builtIn()
@@ -111,6 +113,7 @@ final class Model: ObservableObject {
         }
         loadPolicy(new.policyURL, defaults: new.spec.params)
         chromiumHelpers = new.spec.chromiumHelpers
+        keepSignature = new.spec.keepSignature ?? false
         launchArgs = new.spec.launchArgs.joined(separator: "\n")
         recheckKeychain()
     }
@@ -193,12 +196,14 @@ final class Model: ObservableObject {
         let appURL = app.url
         let values = params.mapValues { $0.trimmingCharacters(in: .whitespaces) }
         let args = launchArgs.split(separator: "\n").map(String.init)
-        let chromiumHelpers = self.chromiumHelpers
+        let keepSignature = self.keepSignature
+        let chromiumHelpers = self.chromiumHelpers && !keepSignature
         var recipe = BuildRecipe(sourceBundleID: app.bundleID, sourceVersion: app.version,
                                  profileID: profile?.id, params: values, launchArgs: args,
                                  chromiumHelpers: chromiumHelpers,
                                  update: autoUpdate ? profile?.spec.update : nil,
                                  appSettings: profile?.spec.appSettings ?? [])
+        recipe.keepSignature = keepSignature
         if firewall {
             do {
                 let entry = try FirewallStore.register(name: output.deletingPathExtension().lastPathComponent,
@@ -217,7 +222,8 @@ final class Model: ObservableObject {
         Task.detached { [recipe] in
             do {
                 try AppBuilder.build(app: appURL, policy: policyURL, params: values, launchArgs: args,
-                                     chromiumHelpers: chromiumHelpers, recipe: recipe, output: output,
+                                     chromiumHelpers: chromiumHelpers, keepSignature: keepSignature,
+                                     recipe: recipe, output: output,
                                      launcher: launcher, log: append)
                 if recipe.update != nil {
                     try Updater.installAgent(copy: output, quicksandApp: quicksandApp, log: append)
@@ -354,9 +360,13 @@ struct ContentView: View {
                         .font(.system(.body, design: .monospaced))
                         .frame(height: 58)
                         .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
+                    Toggle("Keep the app's own signature", isOn: $model.keepSignature)
+                        .font(.caption)
+                        .help("Puts the original, untouched, inside the copy instead of re-signing it, so features tied to its signature keep working (Secure Enclave device keys, keychain access groups). Its helpers then run under your policy rather than Chromium's per-process profiles.")
                     if model.app?.isElectron == true {
                         Toggle("Apply Chromium's per-process sandbox to helpers", isOn: $model.chromiumHelpers)
                             .font(.caption)
+                            .disabled(model.keepSignature)
                             .help("Renderer, GPU, network and audio helpers get Chromium's own sandbox profile plus every restriction in your policy.")
                         Text("Electron app: --no-sandbox is required (Chromium can't start its own sandbox inside yours; its helpers stay inside your policy). --use-mock-keychain avoids a startup hang when the policy blocks the keychain. --user-data-dir gives the copy its own profile, which your policy must allow writes to.")
                             .font(.caption).foregroundStyle(.secondary)
