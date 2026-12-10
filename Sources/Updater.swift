@@ -239,7 +239,7 @@ enum Updater {
         next.sourceVersion = version
         try AppBuilder.build(app: original, policy: policy, params: recipe.params,
                              launchArgs: recipe.launchArgs, chromiumHelpers: recipe.chromiumHelpers,
-                             recipe: next, output: ready, launcher: launcher, log: log)
+                             keepSignature: recipe.keepSignature ?? false, recipe: next, output: ready, launcher: launcher, log: log)
     }
 
     static func install(_ ready: URL, version: String, over copy: URL, work: URL,

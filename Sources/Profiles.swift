@@ -68,6 +68,9 @@ struct Profile: Identifiable, Hashable {
         let params: [String: String]
         let launchArgs: [String]
         let chromiumHelpers: Bool
+        /// Keep the app's own signature: needed when it relies on restricted
+        /// entitlements (keychain access groups, Secure Enclave keys).
+        let keepSignature: Bool?
         let keychain: Keychain?
         let update: Update?
         let appSettings: [AppSetting]?
