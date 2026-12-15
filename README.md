@@ -295,7 +295,7 @@ one, to a proxy on 127.0.0.1, and the proxy checks host names.
   That blocks TCP and UDP, IPv4 and IPv6, and other services on this Mac (tested). Each
   copy gets its own port, so the proxy knows which copy is connecting and no copy can
   use another's port. Helpers that Chromium keeps off the network (renderer, GPU, audio)
-  get only the deny. **Block DNS lookups** also denies the system resolver's socket,
+  get only the deny. **Block DNS lookups** (on by default) also denies the system resolver's socket,
   `/private/var/run/mDNSResponder`.
 - **Telling the copy to use it:** the launcher sets `HTTP_PROXY`, `HTTPS_PROXY` and
   `ALL_PROXY` (`socks5h://`), plus their lowercase forms and `NODE_USE_ENV_PROXY=1`,
