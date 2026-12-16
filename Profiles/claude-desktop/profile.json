@@ -28,6 +28,15 @@
     ],
     "teamID": "Q6L2SF6YDW"
   },
+  "sessionSync": {
+    "original": "$HOME/Library/Application Support/Claude/claude-code-sessions",
+    "copy": "$HOME/Library/Application Support/Claude-Sandboxed/claude-code-sessions",
+    "skipUnder": [
+      "$HOME/Library/Application Support/Claude",
+      "$HOME/Library/Application Support/Claude-Sandboxed"
+    ],
+    "transcripts": "$HOME/.claude/projects"
+  },
   "appSettings": [
     {
       "file": "$HOME/Library/Application Support/Claude-Sandboxed-3p/configLibrary/5a4d8b0e-6f2c-4c1e-9b7a-73616e64626f.json",

@@ -195,6 +195,13 @@ final class CopyState: ObservableObject {
 
     @Published private(set) var applying = false
     @Published private(set) var log: [String] = []
+
+    // Session sync: applied at once, without rewriting the copy.
+    @Published private(set) var syncSupported = false
+    @Published private(set) var syncOn = false
+    @Published private(set) var syncInterval = SessionSync.Interval.fiveMinutes
+    @Published private(set) var syncing = false
+    @Published private(set) var syncLog: [String] = []
     private var timer: Timer?
 
     init(copy: URL) {
@@ -224,6 +231,10 @@ final class CopyState: ObservableObject {
                 ?? copy.appendingPathComponent("Contents/Resources/\(BuildRecipe.sourcePolicyName)")
             paramNames = AppBuilder.customParams(in: (try? String(contentsOf: policy, encoding: .utf8)) ?? "")
             params = r.params
+            syncSupported = profile?.spec.sessionSync != nil
+            let installed = SessionSync.installedInterval(for: copy)
+            syncOn = installed != nil
+            if let installed { syncInterval = installed }
         } catch {
             recipe = nil
             recipeError = error.localizedDescription
@@ -268,6 +279,46 @@ final class CopyState: ObservableObject {
         let config = NSWorkspace.OpenConfiguration()
         config.createsNewApplicationInstance = !running
         NSWorkspace.shared.openApplication(at: copy, configuration: config)
+    }
+
+    /// Turns session sync on or off, or changes how often it runs.
+    func setSync(on: Bool, interval: SessionSync.Interval) {
+        syncOn = on
+        syncInterval = interval
+        syncing = true
+        syncLog = []
+        let copy = copy, app = Bundle.main.bundleURL
+        let append: AppBuilder.Log = { line in Task { @MainActor in self.syncLog.append(line) } }
+        Task.detached {
+            do {
+                if on {
+                    try SessionSync.installAgent(copy: copy, interval: interval, quicksandApp: app, log: append)
+                } else {
+                    SessionSync.uninstallAgent(copy: copy, log: append)
+                }
+            } catch {
+                append("Error: \(error.localizedDescription)")
+            }
+            await MainActor.run {
+                self.syncing = false
+                let installed = SessionSync.installedInterval(for: copy)
+                self.syncOn = installed != nil
+                if let installed { self.syncInterval = installed }
+            }
+        }
+    }
+
+    func syncNow() {
+        syncing = true
+        syncLog = []
+        let copy = copy
+        let append: AppBuilder.Log = { line in Task { @MainActor in self.syncLog.append(line) } }
+        Task.detached {
+            do { _ = try SessionSync.run(copy: copy, log: append) } catch {
+                append("Error: \(error.localizedDescription)")
+            }
+            await MainActor.run { self.syncing = false }
+        }
     }
 
     func apply() {
@@ -333,6 +384,7 @@ struct CopyDetailView: View {
                         } label: { Text("Firewall").font(.headline) }
                     }
                     settings(recipe)
+                    if state.syncSupported { sessionSync }
                 } else {
                     Label(state.recipeError ?? "No build recipe.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
@@ -366,6 +418,49 @@ struct CopyDetailView: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([state.copy]) }
             Button(state.running ? "Bring Forward" : "Open") { state.open() }
         }
+    }
+
+    private var sessionSync: some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Toggle("Sync Claude Code sessions with the original app", isOn: Binding(
+                        get: { state.syncOn }, set: { state.setSync(on: $0, interval: state.syncInterval) }))
+                    Picker("", selection: Binding(
+                        get: { state.syncInterval }, set: { state.setSync(on: true, interval: $0) })) {
+                        ForEach(SessionSync.Interval.allCases) { Text($0.label).tag($0) }
+                    }
+                    .labelsHidden().fixedSize()
+                    .disabled(!state.syncOn || state.syncing)
+                    Spacer()
+                    Button("Sync Now") { state.syncNow() }.disabled(state.syncing)
+                    if state.syncing { ProgressView().controlSize(.small) }
+                }
+                .disabled(state.syncing)
+                Text("""
+                Conversations are already shared through ~/.claude. This copies each app's list entries for \
+                sessions the other app doesn't list. It only adds new entries, never changes or removes one, \
+                and doesn't bring back a session you deleted in either app. Scratch and worktree sessions \
+                aren't copied. Entries copied into the original app lose their permission grants, and \
+                bypass-permissions mode becomes default. An app may show new entries only after it restarts.
+                """)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if !state.syncLog.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(state.syncLog.enumerated()), id: \.offset) { _, line in
+                            Text(line).foregroundStyle(line.hasPrefix("Error") ? .red : .primary)
+                        }
+                    }
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(8)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
+                }
+            }
+            .padding(6)
+        } label: { Text("Session Sync").font(.headline) }
     }
 
     private func settings(_ recipe: BuildRecipe) -> some View {

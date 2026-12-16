@@ -310,6 +310,49 @@ To build one from the terminal (no firewall, no update agent):
 QuicksandSLS --build claude-desktop /Applications/Claude.app "/Applications/Claude (Sandboxed).app"
 ```
 
+## Syncing Claude Code sessions
+
+Both apps already share the conversations themselves: they're in `~/.claude/projects`,
+which the copy's policy lets it write. What each app keeps on its own is its session list:
+one `local_<id>.json` per session in `<app folder>/claude-code-sessions/<account>/<org>/`
+(`Claude` for the original, `Claude-Sandboxed` for the copy).
+
+**Sync Claude Code sessions with the original app** (under **Session Sync** on the copy's
+page, for profiles with a `sessionSync` section) copies list entries that one app has and
+the other doesn't, every 5 minutes, hour or 24 hours. It takes effect at once, with no
+rebuild. **Sync Now** runs it straight away. A LaunchAgent,
+`local.quicksandsls.sessionsync.<copy>`, runs `QuicksandSLS --sync-sessions <copy.app>`.
+Log: `~/Library/Logs/QuicksandSLS/local.quicksandsls.sessionsync.<copy>.log`.
+
+It only ever adds files, so it's safe while either app is open:
+
+- **Only session entries:** it copies only `local_*.json` files. It never touches the app's
+  other files there (`archived-sessions.idx`, `scheduled-tasks.json`, `waiting-input`),
+  `git-worktrees.json`, or anything else.
+- **Never overwrites:** each file is written under a temporary name, then renamed into place
+  with `RENAME_EXCL`, which fails if the name is taken.
+- **No duplicates:** a session is skipped if the other app already has the same session ID
+  or the same conversation (`cliSessionId`) under any name.
+- **Only for signed-in accounts:** it copies only into an `<account>/<org>` folder the other
+  app made itself.
+- **Not everything is copied:**
+  - scratch and worktree sessions, whose folder is inside either app's own folder;
+  - sessions whose conversation isn't in `~/.claude/projects`.
+- **Symbolic links** are never followed, on either side.
+- **Deleting stays deleted:** once both apps have had a session, a session deleted from one
+  isn't copied back. This record is kept in
+  `~/Library/Application Support/QuicksandSLS/session-sync/`, which the copy can't write.
+  Renaming and archiving aren't carried over.
+- **Entries going to the original app are stripped,** because the sandboxed copy can write
+  its own entries and the original app isn't sandboxed:
+  - the session's permission grants, connector and tool snapshots, and any queued text
+    for Claude are removed (`SessionSync.fieldsDroppedForOriginal`);
+  - any permission mode other than default, plan or auto becomes default.
+
+  The conversations in `~/.claude` are shared as before. The copy can still write those.
+- Claude reads its session list only at launch, so new entries show up after a restart. When
+  the background sync adds any, it posts a notification naming the app to restart.
+
 ## Giving the copy one keychain entry
 
 A sandbox can't pick out single keychain entries: it can only allow or block keychain

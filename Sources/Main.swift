@@ -16,6 +16,9 @@ import Foundation
 /// settings (firewall, updates, parameters), optionally switching it to the
 /// signature-keeping layout:
 ///   QuicksandSLS --rebuild <copy.app> <original.app> [--keep-signature]
+/// and to sync Claude Code sessions between the original app and a copy
+/// (run by local.quicksandsls.sessionsync.<copy>):
+///   QuicksandSLS --sync-sessions <copy.app>
 @main
 enum Main {
     static func rebuildCopy(_ args: [String]) -> Never {
@@ -128,6 +131,34 @@ enum Main {
         if args.first == "--show-policy" { showPolicy(Array(args.dropFirst())) }
         if args.first == "--build" { buildFromProfile(Array(args.dropFirst())) }
         if args.first == "--rebuild" { rebuildCopy(Array(args.dropFirst())) }
+        if args.first == "--sync-sessions" {
+            guard args.count == 2 else {
+                print("usage: QuicksandSLS --sync-sessions <copy.app>")
+                exit(64)
+            }
+            let log: AppBuilder.Log = { print("\(ISO8601DateFormatter().string(from: Date())) \($0)") }
+            do {
+                let copy = URL(fileURLWithPath: args[1]).standardizedFileURL
+                let r = try SessionSync.run(copy: copy, log: log)
+                // Each app reads its session list only at launch, so say which to restart.
+                func sessions(_ n: Int) -> String { n == 1 ? "1 session" : "\(n) sessions" }
+                let copyName = copy.deletingPathExtension().lastPathComponent
+                if r.toCopy > 0 {
+                    Updater.notify("Synced \(sessions(r.toCopy)) to \(copyName). Restart it to see them.")
+                }
+                if r.toOriginal > 0 {
+                    // "Claude (Sandboxed)" → "Claude". (Looking it up by bundle ID
+                    // could find the copy, which shares it.)
+                    let stripped = copyName.replacingOccurrences(of: " (Sandboxed)", with: "")
+                    let original = stripped == copyName ? "the original app" : stripped
+                    Updater.notify("Synced \(sessions(r.toOriginal)) to \(original). Restart it to see them.")
+                }
+                exit(0)
+            } catch {
+                log("Error: \(error.localizedDescription)")
+                exit(1)
+            }
+        }
         guard let command = args.first, command.hasPrefix("--"), command != "--",
               ["--update", "--install-agent", "--uninstall-agent"].contains(command) else {
             QuicksandSLSApp.main()

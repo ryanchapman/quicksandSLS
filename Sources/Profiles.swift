@@ -74,6 +74,9 @@ struct Profile: Identifiable, Hashable {
         let keychain: Keychain?
         let update: Update?
         let appSettings: [AppSetting]?
+        /// Lets QuicksandSLS sync Claude Code sessions between the original
+        /// app and the copy (SessionSync).
+        let sessionSync: SessionSync.Spec?
     }
 
     let folder: URL
