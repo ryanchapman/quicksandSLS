@@ -1,0 +1,35 @@
+{
+  "schemaVersion": 1,
+  "organization": "QuicksandSLS",
+  "limits": {
+    "clients": ["desktop"],
+    "connect": false,
+    "webhookTasks": false,
+    "previewTunnel": false,
+    "providers": {
+      "instances": {
+        "claudeAgent": {
+          "locked": true,
+          "environment": [{ "name": "CLAUDE_CONFIG_DIR", "value": "@HOME@/.t3/agents/claude" }]
+        },
+        "codex": {
+          "locked": true,
+          "environment": [{ "name": "CODEX_HOME", "value": "@HOME@/.t3/agents/codex" }]
+        },
+        "opencode": {
+          "locked": true,
+          "environment": [
+            { "name": "XDG_CONFIG_HOME", "value": "@HOME@/.t3/agents/opencode/config" },
+            { "name": "XDG_DATA_HOME", "value": "@HOME@/.t3/agents/opencode/data" },
+            { "name": "XDG_STATE_HOME", "value": "@HOME@/.t3/agents/opencode/state" },
+            { "name": "XDG_CACHE_HOME", "value": "@HOME@/.t3/agents/opencode/cache" }
+          ]
+        },
+        "pi": {
+          "locked": true,
+          "environment": [{ "name": "PI_CODING_AGENT_DIR", "value": "@HOME@/.t3/agents/pi" }]
+        }
+      }
+    }
+  }
+}
