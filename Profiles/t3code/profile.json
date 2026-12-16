@@ -1,6 +1,6 @@
 {
   "name": "T3 Code",
-  "description": "Writes only to its own folders (including its agents' homes in ~/.t3) and your source tree; never to other agents' config, and can't read ~/.claude, ~/.codex, ~/.cursor or ~/.gemini at all. Blocks browser data, SSH and AWS keys, GitHub credentials, the login keychain and 1Password. Install managed-policy.json to turn off remote access and move Claude Code, Codex, OpenCode and Pi homes into ~/.t3 (see README).",
+  "description": "Writes only to its own folders (including its agents' homes in ~/.t3) and your source tree; never to other agents' config, and can't read ~/.claude, ~/.codex, ~/.cursor or ~/.gemini at all. Blocks browser data, SSH keys, cloud credentials (AWS, Google Cloud, Azure, Cloudflare and others), GitHub credentials, the login keychain and password managers. Install managed-policy.json to turn off remote access and move Claude Code, Codex, OpenCode and Pi homes into ~/.t3 (see README).",
   "bundleIDs": [
     "com.t3tools.t3code"
   ],
