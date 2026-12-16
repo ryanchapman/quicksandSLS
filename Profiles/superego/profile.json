@@ -1,6 +1,6 @@
 {
   "name": "Superego",
-  "description": "Writes only to its own folders (including ~/.superego) and your source tree. Blocks browser data, SSH and AWS keys, GitHub credentials, the login keychain and 1Password.",
+  "description": "Writes only to its own folders (including ~/.superego) and your source tree. Blocks browser data, SSH keys, cloud credentials (AWS, Google Cloud, Azure, Cloudflare and others), GitHub credentials, the login keychain and password managers.",
   "bundleIDs": [
     "com.githubnext.superego"
   ],

@@ -5,8 +5,8 @@
 ;;
 ;;  Strategy: block writes to the home folder except for the app's own
 ;;  state folders and the source tree, and block reads and writes of
-;;  sensitive data: browser storage, SSH and AWS keys, GitHub credentials,
-;;  the login keychain and 1Password.
+;;  sensitive data: browser storage, SSH keys, cloud credentials, GitHub
+;;  credentials, the login keychain and password managers.
 ;;
 ;;  profile.json supplies the settings this policy relies on:
 ;;  --no-sandbox     Chromium can't apply its own sandbox inside this one.
@@ -124,10 +124,28 @@
   (home-subpath "/.ssh"))
 
 ;; ══════════════════════════════════════════════════════════════════
-;; DENY — AWS credentials
+;; DENY — Cloud credentials (AWS, Google Cloud, Azure, Cloudflare, Oracle,
+;;        DigitalOcean, Hetzner, Alibaba, IBM, Fly.io, Vercel, Kubernetes)
+;;        and ~/.netrc. Their CLIs (aws, gcloud, kubectl, wrangler...)
+;;        won't be signed in inside the app; that's intended.
 ;; ══════════════════════════════════════════════════════════════════
 (deny file-read* file-write*
-  (home-subpath "/.aws"))
+  (home-subpath "/.aws")
+  (home-subpath "/.config/gcloud")
+  (home-subpath "/.azure")
+  (home-subpath "/Library/Preferences/.wrangler")
+  (home-subpath "/.wrangler")
+  (home-subpath "/.cloudflared")
+  (home-subpath "/.oci")
+  (home-subpath "/Library/Application Support/doctl")
+  (home-subpath "/.config/doctl")
+  (home-subpath "/.config/hcloud")
+  (home-subpath "/.aliyun")
+  (home-subpath "/.bluemix")
+  (home-subpath "/.fly")
+  (home-subpath "/Library/Application Support/com.vercel.cli")
+  (home-subpath "/.kube")
+  (home-literal "/.netrc"))
 
 ;; ══════════════════════════════════════════════════════════════════
 ;; DENY — GitHub credentials
@@ -150,12 +168,24 @@
   (home-regex "/Library/Keychains/\\.fl[0-9A-F]+$"))
 
 ;; ══════════════════════════════════════════════════════════════════
-;; DENY — 1Password vaults
+;; DENY — Password managers
 ;; ══════════════════════════════════════════════════════════════════
-;; Vault sqlite db and IPC socket (op CLI → app communication)
-;; Use regex to match any Team ID prefix (currently 2BUA8C4S2C)
+;; Vaults and IPC sockets. 1Password's folders carry a Team ID prefix
+;; (currently 2BUA8C4S2C), hence the regex.
 (deny file-read* file-write*
-  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password"))
-;; Mach service used by 1Password app/extension
+  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password")
+  (home-subpath "/Library/Application Support/1Password")
+  (home-subpath "/Library/Application Support/Bitwarden")
+  (home-subpath "/.config/op"))
+;; Their mach services. A regex, not global-name-prefix: some are registered
+;; under a Team ID (2BUA8C4S2C.com.1password.browser-helper), which a
+;; "com.1password" prefix doesn't match (tested). Only 1Password's names
+;; were checked on a real Mac; the others are each vendor's domain.
 (deny mach-lookup
-  (global-name-prefix "com.1password"))
+  (global-name-regex #"(^|\.)com\.1password")
+  (global-name-regex #"(^|\.)com\.agilebits")
+  (global-name-regex #"(^|\.)com\.bitwarden")
+  (global-name-regex #"(^|\.)org\.keepassxc")
+  (global-name-regex #"(^|\.)com\.dashlane")
+  (global-name-regex #"(^|\.)com\.lastpass")
+  (global-name-regex #"(^|\.)me\.proton\.pass"))

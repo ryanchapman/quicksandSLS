@@ -56,6 +56,7 @@ for selects that profile automatically. Dropping your own `.sb` file switches ba
 |---|---|---|
 | Claude Desktop | `com.anthropic.claudefordesktop` | [Profiles/claude-desktop/policy.sb](Profiles/claude-desktop/policy.sb) |
 | Superego | `com.githubnext.superego` | [Profiles/superego/policy.sb](Profiles/superego/policy.sb) |
+| T3 Code | `com.t3tools.t3code` | [Profiles/t3code/policy.sb](Profiles/t3code/policy.sb) |
 
 A profile is a folder in `Profiles/`, which `build.sh` copies into the app:
 
@@ -73,6 +74,63 @@ Profiles/<id>/
   and shows the one-time setup commands. See below.
 
 To add a profile, create a folder like `Profiles/claude-desktop` and rebuild QuicksandSLS.
+
+### T3 Code: remote access and agent homes
+
+T3 Code can be driven from other machines, and whatever drives it can run commands on yours:
+"Network accessible" mode binds its server to `0.0.0.0` (LAN and Tailscale), and T3 Connect,
+webhook tasks and the preview tunnel come in through a relay at `*.t3.codes`. A sandbox can't
+stop that: Seatbelt ignores the address in a local bind and can't filter connections by host.
+T3 Code's own managed policy can. [Profiles/t3code/managed-policy.json](Profiles/t3code/managed-policy.json)
+allows only the desktop app as a client, so the server stays on `127.0.0.1` and Connect,
+webhook tasks and the tunnel are off.
+
+The same policy gives the agents T3 Code runs homes of their own. Claude Code and Codex
+otherwise write `~/.claude`, `~/.claude.json` and `~/.codex`, which your unsandboxed tools read:
+an agent that could add a hook or an MCP server there could run code outside the sandbox, and
+they hold tokens, API keys and past transcripts. So the copy can't read or write them, and the
+managed policy moves their homes into `~/.t3/agents` and locks that setting for every instance:
+
+| Agent | Variable | Home |
+|---|---|---|
+| Claude Code | `CLAUDE_CONFIG_DIR` | `~/.t3/agents/claude` |
+| Codex | `CODEX_HOME` | `~/.t3/agents/codex` |
+| OpenCode | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `~/.t3/agents/opencode/{config,data,state,cache}` |
+| Pi | `PI_CODING_AGENT_DIR` | `~/.t3/agents/pi` |
+
+OpenCode's and Pi's real folders (`~/.config/opencode`, `~/.local/share/opencode`, `~/.pi`)
+stay readable but not writable: OpenCode's config can add MCP servers and plugins, and Pi runs
+extensions from its folder. The `XDG_*` variables also reach the programs OpenCode runs, so
+tools such as `git` look for their config under `~/.t3/agents/opencode/config` as well as in
+their usual places. Sign in to each agent once inside T3 Code; your normal skills, settings and
+MCP servers aren't there unless you copy them in.
+
+Cursor and Gemini need no policy setting: T3 Code already keeps Cursor's sign-in and gives
+Gemini a private home under `~/.t3`. The copy can't read or write `~/.cursor` or `~/.gemini`, so
+agents there don't get your user-level MCP servers, skills or rules. To give them those, uncomment
+the read-only rule after the block in [policy.sb](Profiles/t3code/policy.sb).
+
+Install it once. It applies to every T3 Code on the Mac, sandboxed or not; the profile's policy
+keeps the copy from changing it. T3 Code expands `~` only in a few variables, so the file
+says `@HOME@` and the install fills in your home folder. As the file is Mac-wide, every user's
+agents get your paths; on a shared Mac, they won't be able to use them. Codex won't start if
+`CODEX_HOME` doesn't exist.
+
+```sh
+mkdir -p ~/.t3/agents/{claude,codex,pi} ~/.t3/agents/opencode/{config,data,state,cache}
+sed "s|@HOME@|$HOME|g" Profiles/t3code/managed-policy.json > /tmp/t3code-policy.json
+sudo mkdir -p "/Library/Application Support/T3Code"
+sudo install -m 644 -o root -g wheel /tmp/t3code-policy.json "/Library/Application Support/T3Code/policy.json"
+```
+
+T3 Code checks the file strictly: a key it doesn't know stops it from starting.
+
+Other notes: T3 Code picks its own profile folder (`~/Library/Application Support/t3code-v2`)
+and keeps its state in `~/.t3`, so a sandboxed copy shares both with a normal install, which
+also runs its agents from `~/.t3/agents` under the policy. The copy can't write `~/.t3/bin/t3`,
+the launcher you'd run outside the sandbox; T3 Code carries on without it. The copy's own
+updater can't replace the app, and the profile has no `update` source (T3 Code publishes an
+electron-updater feed, not a Squirrel one), so rebuild the copy to update it.
 
 ## Policy parameters
 
@@ -295,7 +353,7 @@ one, to a proxy on 127.0.0.1, and the proxy checks host names.
   That blocks TCP and UDP, IPv4 and IPv6, and other services on this Mac (tested). Each
   copy gets its own port, so the proxy knows which copy is connecting and no copy can
   use another's port. Helpers that Chromium keeps off the network (renderer, GPU, audio)
-  get only the deny. **Block DNS lookups** also denies the system resolver's socket,
+  get only the deny. **Block DNS lookups** (on by default) also denies the system resolver's socket,
   `/private/var/run/mDNSResponder`.
 - **Telling the copy to use it:** the launcher sets `HTTP_PROXY`, `HTTPS_PROXY` and
   `ALL_PROXY` (`socks5h://`), plus their lowercase forms and `NODE_USE_ENV_PROXY=1`,

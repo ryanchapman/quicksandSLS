@@ -187,7 +187,7 @@ final class CopyState: ObservableObject {
 
     // Settings applied by rewriting the copy.
     @Published var firewallOn = false
-    @Published var blockDNS = false
+    @Published var blockDNS = true
     @Published var autoUpdate = false
     @Published var launchArgs = ""
     @Published var paramNames: [String] = []
@@ -217,7 +217,7 @@ final class CopyState: ObservableObject {
             recipeError = nil
             profile = r.profileID.flatMap { id in Profile.builtIn().first { $0.id == id } }
             firewallOn = r.firewall != nil
-            blockDNS = r.firewall?.blockDNS ?? false
+            blockDNS = r.firewall?.blockDNS ?? true
             autoUpdate = r.update != nil
             launchArgs = r.launchArgs.filter { !FirewallRules.isFirewallArg($0) }.joined(separator: "\n")
             let policy = profile?.policyURL

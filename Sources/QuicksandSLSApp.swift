@@ -55,7 +55,7 @@ final class Model: ObservableObject {
     @Published var autoUpdate = true
     /// Route the copy's connections through QuicksandSLS's firewall proxy.
     @Published var firewall = true
-    @Published var blockDNS = false
+    @Published var blockDNS = true
 
     var missingParams: [String] { paramNames.filter { (params[$0] ?? "").trimmingCharacters(in: .whitespaces).isEmpty } }
 
