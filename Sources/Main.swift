@@ -9,6 +9,9 @@ import Foundation
 ///   QuicksandSLS --install-firewall-agent
 /// and, to build a copy without the window (no firewall, no update agent):
 ///   QuicksandSLS --build <profile-id> <original.app> <output.app>
+/// and to print the policy a profile uses (your customized one, if any;
+/// --built-in for the one shipped with QuicksandSLS):
+///   QuicksandSLS --show-policy <profile-id> [--built-in]
 /// and to rebuild an existing copy from a local original with its own saved
 /// settings (firewall, updates, parameters), optionally switching it to the
 /// signature-keeping layout:
@@ -46,6 +49,28 @@ enum Main {
             print("Error: \(error.localizedDescription)")
             exit(1)
         }
+    }
+
+    static func showPolicy(_ args: [String]) -> Never {
+        let builtIn = args.contains("--built-in")
+        let ids = args.filter { $0 != "--built-in" }
+        guard ids.count == 1 else {
+            print("usage: QuicksandSLS --show-policy <profile-id> [--built-in]")
+            exit(64)
+        }
+        guard let profile = Profile.builtIn().first(where: { $0.id == ids[0] }) else {
+            print("No built-in profile \"\(ids[0])\". Profiles: "
+                  + Profile.builtIn().map(\.id).joined(separator: ", "))
+            exit(64)
+        }
+        let url = builtIn ? profile.builtInPolicyURL : profile.policyURL
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
+            print("Can't read \(url.path)")
+            exit(1)
+        }
+        FileHandle.standardError.write(Data("; \(url == profile.customPolicyURL ? "Customized" : "Built-in") policy: \(url.path)\n".utf8))
+        print(text, terminator: text.hasSuffix("\n") ? "" : "\n")
+        exit(0)
     }
 
     static func buildFromProfile(_ args: [String]) -> Never {
@@ -100,6 +125,7 @@ enum Main {
                 exit(1)
             }
         }
+        if args.first == "--show-policy" { showPolicy(Array(args.dropFirst())) }
         if args.first == "--build" { buildFromProfile(Array(args.dropFirst())) }
         if args.first == "--rebuild" { rebuildCopy(Array(args.dropFirst())) }
         guard let command = args.first, command.hasPrefix("--"), command != "--",

@@ -81,7 +81,30 @@ struct Profile: Identifiable, Hashable {
 
     var id: String { folder.lastPathComponent }
     var name: String { spec.name }
-    var policyURL: URL { folder.appendingPathComponent(spec.policy) }
+    /// The policy shipped inside QuicksandSLS.app.
+    var builtInPolicyURL: URL { folder.appendingPathComponent(spec.policy) }
+    /// Your customized version of it, if you've edited it:
+    /// ~/Library/Application Support/QuicksandSLS/Profiles/<id>/<policy>.
+    /// Copies can't write there (AppBuilder.protectionRules).
+    var customPolicyURL: URL {
+        Updater.supportDir.appendingPathComponent("Profiles/\(id)/\(spec.policy)")
+    }
+    var isCustomized: Bool { FileManager.default.fileExists(atPath: customPolicyURL.path) }
+    /// The policy builds and updates use: yours if customized, else the built-in one.
+    var policyURL: URL { isCustomized ? customPolicyURL : builtInPolicyURL }
+
+    /// Saves `text` as this profile's customized policy.
+    func saveCustomPolicy(_ text: String) throws {
+        try FileManager.default.createDirectory(at: customPolicyURL.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try text.write(to: customPolicyURL, atomically: true, encoding: .utf8)
+    }
+
+    /// Deletes the customized policy, going back to the built-in one.
+    func revertToBuiltInPolicy() throws {
+        guard isCustomized else { return }
+        try FileManager.default.removeItem(at: customPolicyURL)
+    }
 
     /// Profiles bundled with QuicksandSLS, sorted by name.
     static func builtIn(in bundle: Bundle = .main) -> [Profile] {
@@ -92,7 +115,7 @@ struct Profile: Identifiable, Hashable {
             guard let data = try? Data(contentsOf: folder.appendingPathComponent("profile.json")),
                   let spec = try? JSONDecoder().decode(Spec.self, from: data) else { return nil }
             let profile = Profile(folder: folder, spec: spec)
-            return FileManager.default.fileExists(atPath: profile.policyURL.path) ? profile : nil
+            return FileManager.default.fileExists(atPath: profile.builtInPolicyURL.path) ? profile : nil
         }.sorted { $0.name < $1.name }
     }
 

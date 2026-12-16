@@ -76,6 +76,27 @@ Profiles/<id>/
 
 To add a profile, create a folder like `Profiles/claude-desktop` and rebuild QuicksandSLS.
 
+### Viewing and customizing a profile's policy
+
+The policy in use is shown under **Policy** once a profile is selected. **View & Customize…**
+opens it in an editor. Saving keeps your version in
+`~/Library/Application Support/QuicksandSLS/Profiles/<id>/policy.sb` (it must compile;
+copies can't write there). From then on, new builds, **Apply Changes** and automatic updates
+use your version instead of the built-in one, and the profile shows **Customized**.
+
+- **Revert to Built-in…** deletes your version. Copies already built keep their policy
+  until they're rebuilt or updated.
+- **Save a Copy…** writes the policy to a `.sb` file, e.g. to start a custom policy from it.
+- Your version doesn't follow later changes to the built-in policy. In the editor,
+  **Load Built-in Policy** shows the current one to compare against or start over from.
+
+From the command line:
+
+```sh
+QuicksandSLS.app/Contents/MacOS/QuicksandSLS --show-policy claude-desktop             # the policy in use
+QuicksandSLS.app/Contents/MacOS/QuicksandSLS --show-policy claude-desktop --built-in  # the shipped one
+```
+
 ### T3 Code: remote access and agent homes
 
 T3 Code can be driven from other machines, and whatever drives it can run commands on yours:

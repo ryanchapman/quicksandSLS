@@ -47,6 +47,10 @@ final class Model: ObservableObject {
     /// Built-in profiles, and the one in use (nil = a custom policy file).
     let profiles = Profile.builtIn()
     @Published var profile: Profile?
+    /// The selected profile's policy has been customized (Profile.customPolicyURL).
+    @Published var policyCustomized = false
+    /// The policy editor sheet is open.
+    @Published var editingPolicy = false
     /// For a profile with its own keychain: whether the entry exists (nil = checking).
     @Published var keychainReady: Bool?
     /// Launch with Chromium's mock keychain instead of the app's own keychain.
@@ -92,6 +96,7 @@ final class Model: ObservableObject {
     /// A policy file the user dropped or chose.
     func setPolicy(_ url: URL) {
         profile = nil
+        policyCustomized = false
         keychainReady = nil
         useMockKeychain = false
         loadPolicy(url, defaults: [:])
@@ -100,6 +105,7 @@ final class Model: ObservableObject {
     /// Selects a built-in profile (nil = back to "Custom policy").
     func applyProfile(_ new: Profile?) {
         profile = new
+        policyCustomized = new?.isCustomized ?? false
         keychainReady = nil
         useMockKeychain = false
         guard let new else {
@@ -116,6 +122,63 @@ final class Model: ObservableObject {
         keepSignature = new.spec.keepSignature ?? false
         launchArgs = new.spec.launchArgs.joined(separator: "\n")
         recheckKeychain()
+    }
+
+    /// Saves an edited policy as the profile's customized one (PolicyEditor
+    /// checks that it compiles first). Returns the error, if any.
+    func saveCustomPolicy(_ text: String) -> String? {
+        guard let profile else { return "No profile selected" }
+        do { try profile.saveCustomPolicy(text) } catch { return error.localizedDescription }
+        reloadProfilePolicy()
+        return nil
+    }
+
+    /// Deletes the profile's customized policy, going back to the built-in one.
+    func revertToBuiltInPolicy() {
+        guard let profile else { return }
+        do { try profile.revertToBuiltInPolicy() } catch {
+            log = ["Error: \(error.localizedDescription)"]
+        }
+        reloadProfilePolicy()
+    }
+
+    /// Saves the policy in use to a file of your choice.
+    func exportPolicy() {
+        guard let policyURL else { return }
+        let panel = NSSavePanel()
+        panel.title = "Save a Copy of the Policy"
+        panel.nameFieldStringValue = (profile.map { "\($0.id).sb" }) ?? policyURL.lastPathComponent
+        panel.allowedContentTypes = [UTType(filenameExtension: "sb") ?? .plainText]
+        guard panel.runModal() == .OK, let out = panel.url else { return }
+        do {
+            try? FileManager.default.removeItem(at: out)
+            try FileManager.default.copyItem(at: policyURL, to: out)
+        } catch {
+            log = ["Error: \(error.localizedDescription)"]
+        }
+    }
+
+    /// Re-reads the profile's policy (built-in or customized), keeping the
+    /// parameter values already entered.
+    private func reloadProfilePolicy() {
+        guard let profile else { return }
+        let kept = params
+        policyCustomized = profile.isCustomized
+        loadPolicy(profile.policyURL, defaults: profile.spec.params)
+        for name in paramNames { if let v = kept[name], !v.isEmpty { params[name] = v } }
+        recheckPolicy()
+    }
+
+    /// Compiles `text` as a policy; nil if it compiles (warnings included).
+    nonisolated static func compileProblem(_ text: String, params: [String: String]) -> String? {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("quicksandsls-check-\(UUID().uuidString).sb")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        do { try text.write(to: tmp, atomically: true, encoding: .utf8) } catch {
+            return error.localizedDescription
+        }
+        if case .invalid(let msg) = AppBuilder.checkPolicy(tmp, params: params) { return msg }
+        return nil
     }
 
     /// Looks for the profile's keychain entry; without it, use the mock keychain.
@@ -300,7 +363,8 @@ struct ContentView: View {
                     if let p = model.profile {
                         Image(systemName: "shield.checkered").font(.system(size: 40))
                         Text(p.name).font(.headline)
-                        Text("Built-in profile").font(.caption).foregroundStyle(.secondary)
+                        Text(model.policyCustomized ? "Built-in profile, customized policy" : "Built-in profile")
+                            .font(.caption).foregroundStyle(model.policyCustomized ? .orange : .secondary)
                         PolicyStatusView(status: model.policyStatus)
                     } else if let url = model.policyURL {
                         Image(systemName: "doc.text").font(.system(size: 40))
@@ -375,6 +439,7 @@ struct ContentView: View {
             }
 
             if !model.policyText.isEmpty {
+                PolicyHeader(model: model)
                 ScrollView {
                     Text(model.policyText)
                         .font(.system(.caption, design: .monospaced))
@@ -419,6 +484,116 @@ struct ContentView: View {
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 6))
         }
         .padding(20)
+        .sheet(isPresented: $model.editingPolicy) {
+            if let profile = model.profile {
+                PolicyEditor(model: model, profile: profile)
+            }
+        }
+    }
+}
+
+/// Title and actions above the policy preview: view, customize, revert, export.
+struct PolicyHeader: View {
+    @ObservedObject var model: Model
+    @State private var confirmRevert = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text("Policy").font(.subheadline.weight(.semibold))
+            if model.profile != nil {
+                Text(model.policyCustomized ? "Customized" : "Built-in")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background((model.policyCustomized ? Color.orange : Color.secondary).opacity(0.2),
+                                in: Capsule())
+            }
+            Spacer()
+            if model.profile != nil {
+                Button(model.policyCustomized ? "Edit…" : "View & Customize…") { model.editingPolicy = true }
+                    .help("Opens the policy in an editor. Saving keeps your version in ~/Library/Application Support/QuicksandSLS/Profiles; builds and automatic updates use it instead of the built-in one.")
+                if model.policyCustomized {
+                    Button("Revert to Built-in…") { confirmRevert = true }
+                }
+            } else if let url = model.policyURL {
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+            Button("Save a Copy…") { model.exportPolicy() }
+                .help("Saves the policy to a .sb file, e.g. to start your own policy from it.")
+        }
+        .controlSize(.small)
+        .confirmationDialog("Revert to the built-in policy?", isPresented: $confirmRevert) {
+            Button("Revert", role: .destructive) { model.revertToBuiltInPolicy() }
+        } message: {
+            Text("Your customized policy will be deleted. Copies you've already built keep the policy they were built with until they're rebuilt or updated.")
+        }
+    }
+}
+
+/// Edits a profile's policy. Opens with the policy in use (customized or
+/// built-in); saving stores it as the profile's customized policy.
+struct PolicyEditor: View {
+    @ObservedObject var model: Model
+    let profile: Profile
+    @State private var text = ""
+    @State private var error: String?
+    @State private var saving = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var builtInText: String {
+        (try? String(contentsOf: profile.builtInPolicyURL, encoding: .utf8)) ?? ""
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("\(profile.name) policy").font(.headline)
+            Text("Changes are saved as your own version of this profile's policy. New builds, Apply Changes and automatic updates use it. The built-in policy is never changed, and you can go back to it at any time. QuicksandSLS's protection rules are still added to every copy.")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            TextEditor(text: $text)
+                .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled()
+                .overlay(RoundedRectangle(cornerRadius: 4).stroke(.quaternary))
+            if let error {
+                Label(error, systemImage: "xmark.octagon.fill")
+                    .foregroundStyle(.red).font(.caption).lineLimit(4)
+                    .textSelection(.enabled)
+            }
+            HStack {
+                Button("Load Built-in Policy") { text = builtInText; error = nil }
+                    .disabled(text == builtInText)
+                    .help("Replaces the text with the built-in policy. Nothing is saved until you click Save.")
+                Spacer()
+                if saving { ProgressView().controlSize(.small) }
+                Button("Cancel", role: .cancel) { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Save") { save() }
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(saving || text == model.policyText)
+            }
+        }
+        .padding(16)
+        .frame(minWidth: 760, minHeight: 560)
+        .onAppear { text = model.policyText }
+    }
+
+    private func save() {
+        saving = true
+        error = nil
+        let text = self.text, params = model.params
+        let isBuiltIn = text == builtInText
+        Task {
+            // Saving the built-in text unchanged just reverts.
+            let problem = isBuiltIn ? nil
+                : await Task.detached { Model.compileProblem(text, params: params) }.value
+            saving = false
+            if let problem { error = "Doesn't compile: \(problem)"; return }
+            if isBuiltIn {
+                model.revertToBuiltInPolicy()
+            } else if let failure = model.saveCustomPolicy(text) {
+                error = failure; return
+            }
+            dismiss()
+        }
     }
 }
 
