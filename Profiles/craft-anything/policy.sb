@@ -1,0 +1,266 @@
+;; ------------------------------------------------------------------
+;;  Craft Anything — QuicksandSLS built-in profile (Profiles/craft-anything).
+;;  For ai.storyteller.craft-anything, the native Rust (egui) app from
+;;  storytold/craft-anything. Not Electron: no --no-sandbox, no helpers.
+;;
+;;  What the app does, and so what this policy has to allow:
+;;   - Keeps its settings, downloaded engines (Ghidra, …) and logs in
+;;     ~/Library/Application Support/craft-anything, and pasted files in
+;;     ~/Library/Caches/Craft Anything.
+;;   - Puts each project in PROJECTS_DIR (default ~/Documents/Craft Anything).
+;;   - Starts a coding agent (Claude Code by default) as a child process to
+;;     build there, plus build tools (npm, cargo…), Ghidra, adb, frida,
+;;     tshark and a Chrome/Chromium for page checks. All of them inherit
+;;     this policy.
+;;   - Can register itself in other agents' MCP configs, keeps AI keys in
+;;     the login keychain, and can build over SSH. This policy blocks all
+;;     three. It also drives other apps with Apple Events, which
+;;     sandbox-exec can't block (see KNOWN GAP at the end).
+;;
+;;  Strategy: deny writes to the home folder, then allow the app's own
+;;  folders, the projects folder and one Claude Code folder of its own.
+;;  Source trees are readable (so they can be studied) but NOT writable:
+;;  a builder that can write ~/src could plant git hooks or build scripts
+;;  that run later outside the sandbox. Nothing on PATH (~/.local/bin,
+;;  ~/.cargo/bin, ~/.rustup, Claude Code's own install) is writable either,
+;;  for the same reason.
+;;
+;;  Setup the policy relies on:
+;;   - In Craft Anything, Settings > builders > Claude Code, set its folder
+;;     to CLAUDE_HOME (~/.claude-craft-sandboxed). The app then starts
+;;     Claude Code with CLAUDE_CONFIG_DIR pointing there. Your real ~/.claude
+;;     and ~/.claude.json stay read-only, so the builder can't add hooks,
+;;     MCP servers or permissions that your normal Claude Code would run.
+;;   - Sign that Claude Code in once, from the sandboxed app's flow. The login
+;;     keychain is blocked, so it must keep its sign-in in CLAUDE_HOME.
+;;   - AI keys the app itself saves land in its owner-only fallback file
+;;     (…/craft-anything/ai-keys.toml), because the keychain is blocked.
+;;   - Turn off the app's in-app updates: it can't replace its own bundle
+;;     (QuicksandSLS's protection rules deny that).
+;;
+;;  Parameters: HOME, TMPDIR (supplied by QuicksandSLS), PROJECTS_DIR,
+;;  CLAUDE_HOME.
+;; ------------------------------------------------------------------
+(version 1)
+
+(allow default)
+
+;;; Homedir-relative path filters (from Apple's pattern)
+(define (home-subpath home-relative-subpath)
+  (subpath (string-append (param "HOME") home-relative-subpath)))
+
+(define (home-literal home-relative-literal)
+  (literal (string-append (param "HOME") home-relative-literal)))
+
+(define (home-regex home-relative-regex)
+  (regex (string-append "^" (regex-quote (param "HOME")) home-relative-regex)))
+
+;; ══════════════════════════════════════════════════════════════════
+;; HOME DIRECTORY — block writes by default, then allow required paths
+;; ══════════════════════════════════════════════════════════════════
+;; This also keeps it out of shell startup files, ~/Library/LaunchAgents,
+;; other agents' MCP configs (Claude Desktop, Cursor, VS Code, Codex…) and
+;; every source tree.
+(deny file-write* (home-subpath ""))
+
+;; Projects: where the builder writes code and runs its builds.
+(allow file-read* file-write* file-map-executable
+  (subpath (param "PROJECTS_DIR")))
+
+;; Short-lived state. Chrome's throwaway profiles go here too.
+(allow file-read* file-write* file-map-executable
+  (subpath (param "TMPDIR")))
+
+;; Craft Anything's own state: settings, engines it downloads (Ghidra,
+;; vineflower…), its key fallback file, failure logs, pasted files.
+;; Engines run from here, hence file-map-executable.
+(allow file-read* file-write* file-map-executable
+  (home-subpath "/Library/Application Support/craft-anything"))
+(allow file-read* file-write*
+  (home-subpath "/Library/Caches/Craft Anything")
+  (home-subpath "/Library/Caches/ai.storyteller.craft-anything")
+  (home-subpath "/.cache/craft-anything")
+  (home-subpath "/Library/HTTPStorages/ai.storyteller.craft-anything")
+  (home-regex "/Library/HTTPStorages/ai\\.storyteller\\.craft-anything\\.binarycookies.*$")
+  (home-subpath "/Library/Saved Application State/ai.storyteller.craft-anything.savedState")
+  (home-regex "/Library/Preferences/ai\\.storyteller\\.craft-anything\\.plist.*$"))
+
+;; The builder: Claude Code with a config folder of its own (CLAUDE_CONFIG_DIR,
+;; set from the app's builder settings). Holds its sessions, settings and,
+;; with the keychain blocked, its sign-in.
+(allow file-read* file-write*
+  (subpath (param "CLAUDE_HOME")))
+
+;; Package caches the builds fill. Not ~/.cargo/bin, ~/.cargo/config.toml,
+;; ~/.rustup or ~/.npmrc: those change what runs (or with what token)
+;; outside the sandbox.
+(allow file-read* file-write*
+  (home-subpath "/.npm/_cacache")
+  (home-subpath "/.npm/_logs")
+  (home-subpath "/.npm/_npx")
+  (home-subpath "/.cargo/registry")
+  (home-subpath "/.cargo/git")
+  (home-subpath "/Library/Caches/pip")
+  (home-subpath "/Library/Caches/Yarn")
+  (home-subpath "/Library/pnpm/store"))
+
+;; Inspection engines' own settings: Ghidra (and the Java it runs on), adb
+;; (its device key; Deep mode on a phone), frida.
+(allow file-read* file-write*
+  (home-subpath "/.ghidra")
+  (home-subpath "/Library/Java/.userPrefs")
+  (home-subpath "/.android")
+  (home-subpath "/.cache/frida"))
+
+;; Uncomment to let the app's tool server register itself with other
+;; agents, or to use another builder. Each grants that agent's whole
+;; config folder, including the place its hooks and MCP servers live.
+;; (allow file-read* file-write* (home-subpath "/.codex"))
+;; (allow file-read* file-write* (home-subpath "/.gemini"))
+;; (allow file-read* file-write* (home-subpath "/.config/opencode")
+;;                               (home-subpath "/.local/share/opencode"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Web browser storage (cookies, local storage, IndexedDB,
+;;        saved passwords, history, session data)
+;; ══════════════════════════════════════════════════════════════════
+;; The app runs Chrome with a fresh profile of its own in TMPDIR and copies
+;; only its own saved sign-ins in, so it never needs these.
+(deny file-read* file-write*
+  ;; Chromium-based browsers
+  (home-subpath "/Library/Application Support/Google/Chrome")
+  (home-subpath "/Library/Application Support/Chromium")
+  (home-subpath "/Library/Application Support/BraveSoftware")
+  (home-subpath "/Library/Application Support/Microsoft Edge")
+  (home-subpath "/Library/Application Support/Arc")
+  (home-subpath "/Library/Application Support/Vivaldi")
+  (home-subpath "/Library/Application Support/com.operasoftware.Opera")
+  (home-subpath "/Library/Application Support/com.operasoftware.OperaGX")
+  (home-subpath "/Library/Application Support/Opera Software")
+  (home-subpath "/Library/Application Support/Yandex/YandexBrowser")
+  (home-subpath "/Library/Application Support/Sidekick")
+  ;; Firefox-based browsers
+  (home-subpath "/Library/Application Support/Firefox")
+  (home-subpath "/Library/Application Support/Waterfox")
+  (home-subpath "/Library/Application Support/librewolf")
+  (home-subpath "/Library/Application Support/Floorp")
+  (home-subpath "/Library/Application Support/zen")
+  (home-subpath "/Library/Application Support/TorBrowser-Data")
+  (home-subpath "/Library/Application Support/Mullvad/mullvadbrowser")
+  ;; Safari / WebKit-based browsers
+  (home-subpath "/Library/Safari")
+  (home-subpath "/Library/WebKit")
+  (home-subpath "/Library/Containers/com.apple.Safari")
+  (home-subpath "/Library/Application Support/Orion")
+  ;; Container-sandboxed browsers
+  (home-subpath "/Library/Containers/com.duckduckgo.macos.browser")
+  (home-subpath "/Library/Containers/org.torproject.torbrowser")
+  ;; System-level cookies
+  (home-subpath "/Library/Cookies"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — SSH, cloud and developer credentials
+;; ══════════════════════════════════════════════════════════════════
+;; ~/.ssh: this turns off building on another computer over SSH.
+(deny file-read* file-write*
+  (home-subpath "/.ssh")
+  (home-subpath "/.gnupg")
+  (home-subpath "/.aws")
+  (home-subpath "/.azure")
+  (home-subpath "/.config/gcloud")
+  (home-subpath "/Library/Preferences/.wrangler")
+  (home-subpath "/.wrangler")
+  (home-subpath "/.cloudflared")
+  (home-subpath "/.oci")
+  (home-subpath "/Library/Application Support/doctl")
+  (home-subpath "/.config/doctl")
+  (home-subpath "/.config/hcloud")
+  (home-subpath "/.aliyun")
+  (home-subpath "/.bluemix")
+  (home-subpath "/.fly")
+  (home-subpath "/Library/Application Support/com.vercel.cli")
+  (home-subpath "/.kube")
+  (home-subpath "/.docker")
+  (home-subpath "/.config/gh")
+  (home-subpath "/.config/hub")
+  (home-literal "/.git-credentials")
+  (home-literal "/.netrc")
+  (home-literal "/.npmrc")
+  (home-literal "/.pypirc")
+  (home-regex "/\\.cargo/credentials(\\.toml)?$")
+  (home-subpath "/.terraform.d")
+  (home-subpath "/.config/op"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Other coding agents' sign-ins
+;; ══════════════════════════════════════════════════════════════════
+;; The app scans these agents' folders to offer them as builders; only the
+;; files that hold tokens are blocked, so the scan still works. Remove a
+;; line if you uncomment that agent above.
+(deny file-read* file-write*
+  (home-literal "/.claude/.credentials.json")
+  (home-literal "/.codex/auth.json")
+  (home-regex "/\\.gemini/oauth_creds\\.json$")
+  (home-literal "/.local/share/opencode/auth.json")
+  (home-subpath "/.config/github-copilot")
+  (home-literal "/.copilot/config.json"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Keychains
+;; ══════════════════════════════════════════════════════════════════
+;; Keychain contents are read from the keychain FILES in-process, so with
+;; these blocked a sandboxed process can't read the login keychain (your
+;; gh token, Claude Code's own sign-in, Wi-Fi passwords…). The app's key
+;; store times out after 3 s and uses its fallback file instead.
+(deny file-read* file-write*
+  (literal "/Library/Keychains/System.keychain")
+  (home-subpath "/Library/Keychains"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Password managers
+;; ══════════════════════════════════════════════════════════════════
+;; Vaults and IPC sockets. 1Password's folders carry a Team ID prefix
+;; (currently 2BUA8C4S2C), hence the regex.
+(deny file-read* file-write*
+  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password")
+  (home-subpath "/Library/Application Support/1Password")
+  (home-subpath "/Library/Application Support/Bitwarden")
+  (home-subpath "/.config/op"))
+;; Their mach services. A regex, not global-name-prefix: some are registered
+;; under a Team ID (2BUA8C4S2C.com.1password.browser-helper), which a
+;; "com.1password" prefix doesn't match (tested). Only 1Password's names
+;; were checked on a real Mac; the others are each vendor's domain.
+(deny mach-lookup
+  (global-name-regex #"(^|\.)com\.1password")
+  (global-name-regex #"(^|\.)com\.agilebits")
+  (global-name-regex #"(^|\.)com\.bitwarden")
+  (global-name-regex #"(^|\.)org\.keepassxc")
+  (global-name-regex #"(^|\.)com\.dashlane")
+  (global-name-regex #"(^|\.)com\.lastpass")
+  (global-name-regex #"(^|\.)me\.proton\.pass"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; KNOWN GAP — Apple Events and LaunchServices
+;; ══════════════════════════════════════════════════════════════════
+;; A builder allowed to run commands can `osascript` Terminal (or `open`
+;; a .command file) to run code OUTSIDE this sandbox: apps started that
+;; way are not its children. sandbox-exec can't close this cleanly.
+;; Tested on macOS 26 against `tell application "Finder" to get name`:
+;;  - (deny appleevent-send), with or without appleevent-destination:
+;;    no effect.
+;;  - (deny mach-lookup) of com.apple.coreservices.appleevents, or of
+;;    com.apple.coreservices.launchservicesd alone: no effect.
+;;  - Denying launchservicesd AND com.apple.lsd.mapdb: blocks it, and
+;;    `open` too, but AppleScript and NSAppleScript then HANG (even inside
+;;    `with timeout`), and `open` can't find any app. Too costly.
+;;  - (deny process-exec) of /usr/bin/osascript and /usr/bin/open: fails
+;;    cleanly, through sh and python too. A copied osascript is killed by
+;;    macOS, but a builder can compile its own sender (5 lines of
+;;    Objective-C calling NSAppleScript), and that gets through. The app
+;;    itself runs `open` (opening results) and `osascript` (window tools),
+;;    so this is left off. Uncomment it as a speed bump if you don't need
+;;    those:
+;; (deny process-exec (literal "/usr/bin/osascript") (literal "/usr/bin/open"))
+;; Mitigations: keep the app's "commands" approval on Ask, and answer
+;; Don't Allow to the Automation prompt for this copy
+;; (System Settings > Privacy & Security > Automation).

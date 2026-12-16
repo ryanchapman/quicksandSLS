@@ -56,6 +56,7 @@ for selects that profile automatically. Dropping your own `.sb` file switches ba
 |---|---|---|
 | Claude Desktop | `com.anthropic.claudefordesktop` | [Profiles/claude-desktop/policy.sb](Profiles/claude-desktop/policy.sb) |
 | Superego | `com.githubnext.superego` | [Profiles/superego/policy.sb](Profiles/superego/policy.sb) |
+| Craft Anything | `ai.storyteller.craft-anything` | [Profiles/craft-anything/policy.sb](Profiles/craft-anything/policy.sb) |
 | T3 Code | `com.t3tools.t3code` | [Profiles/t3code/policy.sb](Profiles/t3code/policy.sb) |
 
 A profile is a folder in `Profiles/`, which `build.sh` copies into the app:

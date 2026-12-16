@@ -1,0 +1,14 @@
+{
+  "name": "Craft Anything",
+  "description": "Writes only to its own folders, its projects folder and a Claude Code folder of its own. Blocks browser data, SSH keys, cloud credentials, agent credentials, the login keychain, and password managers.",
+  "bundleIDs": [
+    "ai.storyteller.craft-anything"
+  ],
+  "policy": "policy.sb",
+  "params": {
+    "PROJECTS_DIR": "~/Documents/Craft Anything",
+    "CLAUDE_HOME": "~/.claude-craft-sandboxed"
+  },
+  "launchArgs": [],
+  "chromiumHelpers": false
+}
