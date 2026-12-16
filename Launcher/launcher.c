@@ -342,6 +342,12 @@ int main(int argc, char *argv[]) {
         define("ENABLE_LOGGING", "FALSE");
         define("DISABLE_SANDBOX_DENIAL_LOGGING", "FALSE");
         define("DISABLE_METAL_SHADER_CACHE", "FALSE");
+        // Chromium 152+: off keeps the renderer from posting distributed notifications.
+        define("ENABLE_DISTRIBUTED_NOTIFICATIONS", "FALSE");
+        // Chromium 152+: off keeps the network and GPU helpers out of the
+        // per-user cache and temp folders.
+        define("NETWORK_USER_DIR_ACCESS", "FALSE");
+        define("ODME_USER_DIR_ACCESS", "FALSE");
         define("RESTRICT_GPU_DARWIN_USER_DIRS", "TRUE");
         // The network service keeps cookies etc. in the profile folder.
         const char *udd = arg_value(argc, argv, "--user-data-dir");
