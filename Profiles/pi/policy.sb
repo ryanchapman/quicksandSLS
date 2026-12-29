@@ -118,6 +118,12 @@
     (regex #"^/dev/ttys[0-9]+$")
     (extension "com.apple.sandbox.pty")))
 
+;; No typing into a terminal (TIOCSTI). The shell pi was started from would
+;; run the typed text as a command after pi exits, outside the sandbox.
+;; Must stay after the allow above. Other terminal calls, such as raw mode
+;; and the window size, still work.
+(deny file-ioctl (ioctl-command TIOCSTI))
+
 ;; ══════════════════════════════════════════════════════════════════
 ;; PROJECT — files that run code outside the sandbox
 ;; ══════════════════════════════════════════════════════════════════
@@ -312,24 +318,19 @@
 ;; Shortcuts app and Spotlight.
 (deny mach-lookup)
 (allow mach-lookup
-  ;; Users and groups, system settings, logging
+  ;; User names (`id`, Node's os.userInfo)
   (global-name "com.apple.system.opendirectoryd.libinfo")
-  (global-name "com.apple.system.opendirectoryd.membership")
-  (global-name "com.apple.system.DirectoryService.libinfo_v1")
-  (global-name "com.apple.system.notification_center")
-  (global-name "com.apple.system.logger")
-  (global-name "com.apple.logd")
-  (global-name "com.apple.cfprefsd.daemon")
-  (global-name "com.apple.cfprefsd.agent")
-  ;; Network settings and DNS
+  ;; Network settings and DNS. The programs tested also work without these;
+  ;; kept for VPN and proxy setups.
   (global-name "com.apple.SystemConfiguration.configd")
   (global-name "com.apple.SystemConfiguration.DNSConfiguration")
   (global-name "com.apple.dnssd.service")
-  ;; Checking HTTPS certificates
+  ;; Checking HTTPS certificates. Codex trusts no server without
+  ;; SecurityServer. trustd is kept for programs that use Apple's TLS.
   (global-name "com.apple.trustd")
   (global-name "com.apple.trustd.agent")
   (global-name "com.apple.SecurityServer")
-  ;; Watching files for changes
+  ;; Watching files for changes (Node's recursive fs.watch)
   (global-name "com.apple.FSEvents"))
 
 ;; To let pi copy to and paste images from the clipboard, uncomment. It can

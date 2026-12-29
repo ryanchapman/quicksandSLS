@@ -74,10 +74,19 @@ for dir in "$state" "$pi_dir" "$self_dir" "$node_root" "$claude_root" "$codex_ro
 done
 
 # Links to the real programs, first on PATH. pi can't write here.
-rm -f "$state/bin/node" "$state/bin/claude" "$state/bin/codex"
+rm -f "$state/bin/node" "$state/bin/claude" "$state/bin/codex" "$state/bin/git"
+# git and codex look for their helper programs next to the path they are run by, so a link won't do.
+wrap() { printf '#!/bin/sh\nexec "%s" "$@"\n' "$2" >"$state/bin/$1"; chmod 755 "$state/bin/$1"; }
 ln -s "$node" "$state/bin/node"
 if [ -n "$claude" ]; then ln -s "$claude" "$state/bin/claude"; fi
-if [ -n "$codex" ]; then ln -s "$codex" "$state/bin/codex"; fi
+if [ -n "$codex" ]; then wrap codex "$codex"; fi
+
+# /usr/bin/git only looks up Xcode's git. In the sandbox it can't use its lookup cache, so every call would take
+# seconds and print an error. Look it up here instead.
+if [ "$(command -v git || true)" = /usr/bin/git ]; then
+  git=$(xcrun -f git 2>/dev/null || true)
+  if [ -n "$git" ]; then wrap git "$git"; fi
+fi
 
 # First run: your git name and email, and Codex settings. Codex normally starts a sandbox of its own, which
 # macOS refuses inside another one. This config is only used in here, where policy.sb already applies.

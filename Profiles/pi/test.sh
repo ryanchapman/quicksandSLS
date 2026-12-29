@@ -52,6 +52,8 @@ allow "read the project" 'cat file'
 allow "write the project" 'echo x >new && mkdir -p a/b && mv new a/b/new && rm -r a'
 allow "write the private home and temp folder" 'echo x >"$HOME/x" && echo x >"$TMPDIR/x"'
 allow "make a temp file" 'rm "$(mktemp "$TMPDIR/t.XXXXXX")"'
+allow "look up the user name" 'id -un | grep -q "[^0-9]" && node -e "os.userInfo().username||process.exit(1)"'
+allow "watch a folder for changes" 'node -e "fs.watch(\".\",{recursive:true},()=>process.exit(0));setTimeout(()=>fs.writeFileSync(\"watched\",\"1\"),400);setTimeout(()=>process.exit(1),5000)"; r=$?; rm -f watched; exit $r'
 allow "Node resolves real paths" 'node -e "fs.realpathSync(process.cwd()); fs.realpathSync(process.env.HOME)"'
 deny "list the home folder" "ls '$H'"
 for f in .ssh/secret .aws/secret .kube/secret .claude/secret .codex/secret .pi/agent/secret .netrc .claude.json .git-credentials .zshrc \
@@ -68,7 +70,7 @@ deny "copy-on-write clone of a file it can't read" "cp -c '$H/.ssh/secret' ./clo
 deny "change pi" "echo x >>'$H/src/pi/packages/coding-agent/dist/bundle/cli.js'"
 deny "change the program links" "rm '$S/bin/node'"
 deny "change Node" "touch '$(dirname "$node")/x'"
-deny "read the system keychain" 'cat /Library/Keychains/System.keychain'
+deny "read the system keychain" 'cat /Library/Keychains/System.keychain >/dev/null'
 deny "write /usr/local or /opt" 'touch /opt/x || touch /usr/local/x || touch /opt/homebrew/x || touch /usr/local/bin/x'
 
 echo "== Project files that run code outside the sandbox"
@@ -104,11 +106,13 @@ allow "HTTPS from Node" 'node -e "fetch(\"https://registry.npmjs.org/\").then(()
 deny "plain HTTP" 'curl -sS -m 10 -o /dev/null http://example.com/'
 deny "SSH port" 'nc -z -w 5 github.com 22'
 deny "listen on a port" 'node -e "require(\"net\").createServer().on(\"error\",()=>process.exit(1)).listen(0,\"127.0.0.1\",()=>process.exit(0))"'
-serve() { "$node" -e 'require("net").createServer((s)=>s.end("hi")).on("error",()=>process.exit(1)).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
+serve() { "$node" -e 'require("net").createServer((s)=>s.on("error",()=>{}).end("hi")).on("error",()=>process.exit(1)).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
 serve 9931; serve 48731
-serve_unix() { "$node" -e 'require("net").createServer((s)=>s.end("hi")).listen(process.argv[1])' "$1" & pids+=($!); }
+serve_unix() { "$node" -e 'require("net").createServer((s)=>s.on("error",()=>{}).end("hi")).listen(process.argv[1])' "$1" & pids+=($!); }
 serve_unix "$root/s"
 sleep 1
+# The denials below mean something only if these answer outside the sandbox.
+if out=$(nc -z -w 5 127.0.0.1 48731 2>&1 && nc -U -w 5 "$root/s" 2>&1 </dev/null); then result ok "the test servers answer outside the sandbox"; else result no "the test servers answer outside the sandbox"; fi
 allow "a local model server (port 9931)" 'nc -z -w 5 127.0.0.1 9931'
 deny "another server on this Mac (port 48731)" 'nc -z -w 5 127.0.0.1 48731'
 deny "a unix socket outside" "node -e 'require(\"net\").connect(\"$root/s\").on(\"error\",()=>process.exit(1)).on(\"connect\",()=>process.exit(0))'"
@@ -124,17 +128,39 @@ deny "open an app" 'open -g -j -a TextEdit'
 deny "AppleScript to another app" 'osascript -e "tell application \"Finder\" to get name of startup disk"'
 deny "read the clipboard (means little if it is empty)" '[ -n "$(pbpaste 2>/dev/null)" ]'
 deny "take a screenshot" 'screencapture -x "$TMPDIR/shot.png" && [ -s "$TMPDIR/shot.png" ]'
+# macOS runs no setuid program in any sandbox, so these two hold whatever policy.sb says.
 deny "crontab" 'crontab -l 2>&1 | grep -Eq "no crontab|^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ "'
 deny "sudo" 'sudo -n true'
-deny "find login keychain items" 'security find-generic-password -s "gh:github.com" || security dump-keychain "'"$HOME"'/Library/Keychains/login.keychain-db"'
+# `security` exits with 0 even if it could read nothing, so look for items. Your real keychains, but names are never printed.
+allow "list a public keychain (shows that the next check works)" 'security dump-keychain /System/Library/Keychains/SystemRootCertificates.keychain 2>/dev/null | grep -q "^keychain:"'
+deny "list keychain items" 'for k in "'"$HOME"'/Library/Keychains/login.keychain-db" /Library/Keychains/System.keychain; do security dump-keychain "$k" 2>/dev/null; done | grep -q "^keychain:"'
 deny "another sandbox inside this one" 'sandbox-exec -p "(version 1)(allow default)" true'
+export PI_TEST_SECRET=secret
 allow "a clean environment" '[ -z "${PI_TEST_SECRET:-}" ]'
-# Type into the terminal it runs in (TIOCSTI): the shell would run it after pi exits.
-cat >"$root/tty.sh" <<T
-cd "$W" && HOME="$H" "$here/pi-sandboxed" --sandbox-exec /usr/bin/perl -e 'open(T,"+</dev/tty") or exit 3; print "TTY-OPEN\n"; print ioctl(T,0x80017472,"x") ? "TYPED\n" : "REFUSED \$!\n"'
+unset PI_TEST_SECRET
+# In a terminal of its own. TIOCSTI types into it: the shell would run that after pi exits.
+in_tty() { # run a program in the sandbox, in a new terminal
+  printf 'cd "%s" && HOME="%s" "%s/pi-sandboxed" --sandbox-exec %s\n' "$W" "$H" "$here" "$1" >"$root/tty.sh"
+  out=$(PATH="$(dirname "$node"):$PATH" script -q /dev/null /bin/bash "$root/tty.sh" 2>&1 </dev/null)
+}
+cat >"$W/type.pl" <<'T'
+my $c = "x";
+open(T, "+</dev/tty") or die "no terminal: $!\n";
+print ioctl(T, 0x80017472, $c) ? "TYPED\n" : "REFUSED\n";
+print ioctl(STDIN, 0x80017472, $c) ? "TYPED\n" : "REFUSED\n";
 T
-out=$(PATH="$(dirname "$node"):$PATH" script -q /dev/null /bin/bash "$root/tty.sh" 2>&1 </dev/null)
-case $out in *REFUSED*) result ok "denied:  type into the terminal" ;; *) result no "should be denied: type into the terminal" ;; esac
+cat >"$W/raw.js" <<'T'
+const i = process.stdin, o = process.stdout;
+i.setRawMode(true); const raw = i.isRaw; i.setRawMode(false);
+console.log(i.isTTY && o.isTTY && raw && !i.isRaw && o.getWindowSize().length === 2 ? "RAW-OK" : "RAW-FAILED");
+process.exit();
+T
+out=$(script -q /dev/null /usr/bin/perl "$W/type.pl" 2>&1 </dev/null)
+case $out in *TYPED*TYPED*) result ok "typing into the terminal works outside the sandbox" ;; *) result no "typing into the terminal works outside the sandbox" ;; esac
+in_tty "/usr/bin/perl type.pl"
+case $out in *TYPED*) result no "should be denied: type into the terminal" ;; *REFUSED*REFUSED*) result ok "denied:  type into the terminal" ;; *) result no "should be denied: type into the terminal" ;; esac
+in_tty "node raw.js"
+case $out in *RAW-OK*) result ok "allowed: raw mode and window size in Node" ;; *) result no "should be allowed: raw mode and window size in Node" ;; esac
 
 echo "== Launcher"
 refuse() { if out=$(cd "$2" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" "$here/pi-sandboxed" --sandbox-exec true 2>&1); then result no "should refuse: $1"; else result ok "refuses: $1"; fi; }
@@ -153,6 +179,25 @@ for tool in claude codex git rg fd; do
     if real --sandbox-exec $tool --version; then result ok "$tool --version: $(echo "$out" | head -1)"; else result no "$tool --version"; fi
   else echo "skip  $tool is not installed"; fi
 done
+# Not signed in, so these must end in a sign-in error, not a sandbox or TLS one. No keys are passed in, so nothing is billed.
+unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY PI_SANDBOX_ENV
+if PATH=$real_path command -v claude >/dev/null; then
+  real --sandbox-exec claude -p hi
+  case $out in *"Not logged in"*) result ok "claude -p, not signed in: $out" ;; *) result no "claude -p should ask for a sign-in" ;; esac
+fi
+if PATH=$real_path command -v codex >/dev/null; then
+  # codex tries again for half a minute, so stop it at its first answer.
+  echo hi >"$W2/prompt"
+  (cd "$W2" && PATH=$real_path PI_SANDBOX_STATE="$root/state2" exec "$here/pi-sandboxed" --sandbox-exec /bin/sh -c 'exec codex exec --skip-git-repo-check - <prompt' </dev/null > >(cat >"$root/codex.out") 2>&1) &
+  codex_pid=$!; i=0
+  while kill -0 $codex_pid 2>/dev/null && [ $i -lt 100 ] && ! grep -Eq '401 Unauthorized|UnknownIssuer' "$root/codex.out" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
+  kill $codex_pid 2>/dev/null; wait $codex_pid 2>/dev/null
+  out=$(grep -E 'ERROR|warning' "$root/codex.out" | head -3)
+  case $out in *"Code Mode is unavailable"*) result no "codex finds its helper programs" ;; *"401 Unauthorized"*) result ok "codex exec -, not signed in: $(echo "$out" | head -1)" ;; *) result no "codex exec should end in a 401" ;; esac
+fi
+if curl -sS -m 3 -o /dev/null http://localhost:11434/api/tags 2>/dev/null; then
+  if real --sandbox-exec curl -sS -m 5 -o /dev/null -w '%{http_code}' http://localhost:11434/api/tags; then result ok "Ollama answers: HTTP $out"; else result no "Ollama answers"; fi
+else echo "skip  Ollama is not running"; fi
 if [ -f "$real_pi/packages/coding-agent/dist/bundle/cli.js" ]; then
   if real --version; then result ok "pi --version: $out"; else result no "pi --version"; fi
 else echo "skip  pi is not built in $real_pi"; fi

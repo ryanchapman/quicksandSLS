@@ -180,6 +180,10 @@ Then start it in a project: `cd ~/src/project && pi-sandboxed`.
 - **Network:** HTTPS to any host, and local model servers on ports 11434 (Ollama), 1234
   (LM Studio), 8080 (llama.cpp), 8000 (vLLM) and 9931 (pi's default). No plain HTTP, SSH, other
   local servers, Docker or SSH agent, and nothing can connect in, so test servers don't run there.
+- **Terminal and services:** it can't type into your terminal, and can't reach the clipboard, other
+  apps or your keychains. Only the macOS services in the policy's list are open.
+- **Redirecting:** `pi-sandboxed ... > file` works only for a file in the project. Node crashes at
+  startup if its output goes to a file it can't look at. Elsewhere, use `| cat > file`.
 - **Environment:** only basic variables and model API keys are passed in. Name others in
   `PI_SANDBOX_ENV`, for example `PI_SANDBOX_ENV="MISTRAL_API_KEY"`.
 
