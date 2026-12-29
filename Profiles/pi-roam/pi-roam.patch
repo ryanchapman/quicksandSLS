@@ -729,7 +729,7 @@ diff --git a/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift b/apps/roam-mac/Pi
 new file mode 100644
 --- /dev/null
 +++ b/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +// The proxy a page's own requests go through: `HTTPS_PROXY`'s, when the app is started with one (a firewall that asks
 +// about each site, as QuicksandSLS's). WebKit makes a page's requests in processes of the system's, which read no
 +// environment and run outside a sandbox the app is started in, so a widget an agent wrote could reach any site past
@@ -743,7 +743,9 @@ new file mode 100644
 +	/// The hosts that are this Mac, reached directly.
 +	static let direct = ["127.0.0.1", "localhost"]
 +
-+	/// The proxies for a page's data store: `HTTPS_PROXY`'s in `environment`, none without one.
++	/// The proxies for a page's data store, as the environment's `HTTPS_PROXY` names them.
++	///
++	/// None without one.
 +	static func configurations(_ environment: [String: String]) -> [ProxyConfiguration] {
 +		guard let endpoint = endpoint(environment) else { return [] }
 +		var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
@@ -757,7 +759,8 @@ new file mode 100644
 +	/// Its UDP goes around an HTTP proxy, so a widget could send data past the firewall with it. Pi Roam uses none.
 +	@MainActor static func withoutPeerConnections(_ controller: WKUserContentController) {
 +		controller.addUserScript(
-+			WKUserScript(source: noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))
++			WKUserScript(source: noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
++		)
 +	}
 +
 +	static let noPeerConnections = """
@@ -1743,7 +1746,7 @@ diff --git a/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift b/apps/roam-mac
 new file mode 100644
 --- /dev/null
 +++ b/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,45 @@
 +import Network
 +import Testing
 +import WebKit
@@ -1771,11 +1774,16 @@ new file mode 100644
 +		PageProxy.withoutPeerConnections(configuration.userContentController)
 +		let page = WebPage(configuration: configuration)
 +		let url = try #require(URL(string: "http://127.0.0.1:8789"))
-+		let html = "<iframe sandbox='allow-scripts' srcdoc=\"<script>parent.postMessage(typeof RTCPeerConnection, '*')</script>\"></iframe>"
-+			+ "<script>addEventListener('message', (event) => { window.framed = event.data })</script>"
++		let html = """
++			<iframe sandbox='allow-scripts'
++				srcdoc="<script>parent.postMessage(typeof RTCPeerConnection, '*')</script>"></iframe>
++			<script>addEventListener('message', (event) => { window.framed = event.data })</script>
++			"""
 +		for try await _ in page.load(simulatedRequest: URLRequest(url: url), responseHTML: html) {}
 +		#expect(try await page.callJavaScript("return typeof RTCPeerConnection") as? String == "undefined")
-+		try await until("the frame's answer") { try await page.callJavaScript("return window.framed") as? String == "undefined" }
++		try await until("the frame's answer") {
++			try await page.callJavaScript("return window.framed") as? String == "undefined"
++		}
 +	}
 +
 +	@Test func anUnusableProxyBlocks() {
