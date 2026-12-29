@@ -32,7 +32,7 @@
 ;;  profile.json gives the agents homes of their own in ~/.pi-roam, through
 ;;  CLAUDE_CONFIG_DIR, CODEX_HOME and npm_config_cache.
 ;;
-;;  Parameters: HOME, TMPDIR (supplied by QuicksandSLS), SRC_ROOT.
+;;  Parameters: HOME, TMPDIR, EXECUTABLE (supplied by QuicksandSLS), SRC_ROOT.
 ;; ------------------------------------------------------------------
 (version 1)
 
@@ -329,6 +329,23 @@
 (allow signal (target same-sandbox))
 (deny mach-priv-task-port)
 
-;; No opening of apps, files or links: an opened app runs outside the sandbox.
-;; Links clicked in Pi Roam don't open a browser either; copy them instead.
+;; Opening links, files and other apps: only the app's own program may, for
+;; sign-in pages and links you click. Whatever it opens runs outside the
+;; sandbox, so nothing the app starts may do it.
 (deny lsopen)
+(allow lsopen (process-path (param "EXECUTABLE")))
+
+;; ...and nothing in here may start that program again, or a command could
+;; use it, with a library of its own loaded, to open something. The launcher
+;; starts it through sandbox-exec.
+(deny process-exec*
+  (require-all
+    (literal (param "EXECUTABLE"))
+    (require-not (process-path "/usr/bin/sandbox-exec"))))
+
+;; The clipboard: likewise only the app, so that a command can't read a
+;; password you copied.
+(deny mach-lookup
+  (require-all
+    (global-name "com.apple.pasteboard.1")
+    (require-not (process-path (param "EXECUTABLE")))))

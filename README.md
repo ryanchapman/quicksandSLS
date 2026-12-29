@@ -198,6 +198,8 @@ quit, so the copy would connect to one that the unsandboxed app left running.
 - **Agents:** Claude Code and Codex get homes of their own in `~/.pi-roam`; your `~/.claude` and
   `~/.codex` stay hidden. Codex's own sandbox can't start inside this one, so put
   `sandbox_mode = "danger-full-access"` in `~/.pi-roam/codex/config.toml`. This policy still applies.
+- **Links and clipboard:** only the app itself can open links and use the clipboard, not the
+  commands its agents run.
 - **Network:** the firewall asks about each new host, local model servers included.
 
 What it doesn't stop: a host you allow can receive anything the app can read, which includes the
