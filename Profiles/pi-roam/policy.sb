@@ -80,8 +80,16 @@
   (home-subpath "/Library/Caches/Pi"))
 (define pi-roam-library
   (require-any
-    (home-regex "/Library/(Caches|HTTPStorages|WebKit)/com\\.earendil\\.pi-roam(\\.dev)?(\\.binarycookies)?(/.*)?$")
-    (home-regex "/Library/Saved Application State/com\\.earendil\\.pi-roam(\\.dev)?\\.savedState(/.*)?$")
+    (home-subpath "/Library/Caches/com.earendil.pi-roam")
+    (home-subpath "/Library/Caches/com.earendil.pi-roam.dev")
+    (home-subpath "/Library/HTTPStorages/com.earendil.pi-roam")
+    (home-subpath "/Library/HTTPStorages/com.earendil.pi-roam.dev")
+    (home-subpath "/Library/WebKit/com.earendil.pi-roam")
+    (home-subpath "/Library/WebKit/com.earendil.pi-roam.dev")
+    (home-literal "/Library/HTTPStorages/com.earendil.pi-roam.binarycookies")
+    (home-literal "/Library/HTTPStorages/com.earendil.pi-roam.dev.binarycookies")
+    (home-subpath "/Library/Saved Application State/com.earendil.pi-roam.savedState")
+    (home-subpath "/Library/Saved Application State/com.earendil.pi-roam.dev.savedState")
     (home-regex "/Library/Preferences/com\\.earendil\\.pi-roam(\\.dev)?\\.plist[^/]*$")))
 (allow file-read* file-write* pi-roam-library)
 
@@ -247,6 +255,12 @@
   (home-subpath "/Library/Application Support/com.vercel.cli")
   (home-subpath "/.kube")
   (home-literal "/.netrc"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — SSH keys
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.ssh"))
 
 ;; ══════════════════════════════════════════════════════════════════
 ;; DENY — GitHub credentials and keychains
