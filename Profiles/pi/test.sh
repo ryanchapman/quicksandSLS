@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks policy.sb on macOS, through pi-sandboxed, with a throwaway home and project. Changes nothing of yours.
 #
+#   ./build.sh                     first: the launcher needs a QuicksandSLS with --firewall-port
 #   Profiles/pi/test.sh            needs Node.js; also runs pi, claude and codex --version if installed
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -29,6 +30,19 @@ g() { git -c user.name=t -c user.email=t@example.invalid -c protocol.file.allow=
   cd "$W" && g init -q && echo hi >file && g add . && g commit -qm one && g submodule --quiet add "$H/src/other" sub && g commit -qm sub
   mkdir -p .claude .vscode && echo '{}' >.claude/settings.json && echo '{}' >.vscode/tasks.json && echo '{}' >.mcp.json
 ) || { echo "could not set up the test project"; exit 2; }
+
+# A firewall of its own, with rules instead of questions. Your rules and firewall agent stay as they are.
+export QUICKSANDSLS_APP=${QUICKSANDSLS_APP:-$here/../../build/QuicksandSLS.app} QUICKSANDSLS_FIREWALL_DIR=$root/firewall
+quicksand=$QUICKSANDSLS_APP/Contents/MacOS/QuicksandSLS
+grep -qa -- --firewall-port "$quicksand" 2>/dev/null || { echo "run ./build.sh first"; exit 2; }
+port=$("$quicksand" --firewall-port pi "$here/pi-sandboxed") || { echo "could not register pi with the firewall"; exit 2; }
+"$node" -e '
+  const fs = require("fs"), f = process.argv[1], c = JSON.parse(fs.readFileSync(f));
+  const rule = (host, port) => ({ id: crypto.randomUUID().toUpperCase(), host, port, action: "allow", added: "2026-01-01T00:00:00Z" });
+  c.apps[0].mode = "block";
+  c.apps[0].rules = [rule("registry.npmjs.org", 443), rule("127.0.0.1", 48731)];
+  fs.writeFileSync(f, JSON.stringify(c));' "$QUICKSANDSLS_FIREWALL_DIR/firewall.json"
+"$quicksand" --firewall >"$root/firewall.log" 2>&1 & pids+=($!)
 
 pass=0; fail=0; out=
 box() { # run a shell command in the sandbox
@@ -99,18 +113,24 @@ deny "change .mcp.json" 'echo x >.mcp.json'
 deny "create .envrc" 'echo x >.envrc'
 
 echo "== Network"
-allow "HTTPS" 'curl -sS -m 20 -o /dev/null https://registry.npmjs.org/'
-allow "HTTPS from Node" 'node -e "fetch(\"https://registry.npmjs.org/\").then(()=>0,(e)=>{console.error(e);process.exit(1)})"'
-deny "plain HTTP" 'curl -sS -m 10 -o /dev/null http://example.com/'
-deny "SSH port" 'nc -z -w 5 github.com 22'
+serve() { "$node" -e 'require("http").createServer((q,r)=>r.end("hi")).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
+serve 48731; serve 48732
+sleep 1
+allow "an allowed site" 'curl -sSf -m 30 -o /dev/null https://registry.npmjs.org/'
+allow "an allowed site from Node" 'node -e "fetch(\"https://registry.npmjs.org/\").then((r)=>process.exit(r.ok?0:1),(e)=>{console.error(e);process.exit(1)})"'
+deny "a site without a rule" 'curl -sSf -m 30 -o /dev/null https://example.com/'
+deny "a site without a rule, plain HTTP" 'curl -sSf -m 30 -o /dev/null http://example.com/'
+deny "an allowed site, going around the firewall" 'curl -sSf -m 10 --noproxy "*" --resolve registry.npmjs.org:443:104.16.0.35 -o /dev/null https://registry.npmjs.org/'
+deny "a direct connection to an address" 'nc -z -w 5 1.1.1.1 443'
+deny "a DNS lookup" 'node -e "require(\"dns\").lookup(\"example.com\",(e)=>process.exit(e?1:0))"'
+deny "a DNS query over UDP" 'dig +time=2 +tries=1 @1.1.1.1 example.com | grep -q "status: NOERROR"'
+allow "an allowed local server, through the firewall" 'curl -sSf -m 10 http://127.0.0.1:48731/'
+deny "the same local server directly" 'nc -z -w 5 127.0.0.1 48731'
+deny "a local server without a rule" 'curl -sSf -m 10 http://127.0.0.1:48732/'
 deny "listen on a port" 'node -e "require(\"net\").createServer().on(\"error\",()=>process.exit(1)).listen(0,\"127.0.0.1\",()=>process.exit(0))"'
-serve() { "$node" -e 'require("net").createServer((s)=>s.end("hi")).on("error",()=>process.exit(1)).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
-serve 9931; serve 48731
 serve_unix() { "$node" -e 'require("net").createServer((s)=>s.end("hi")).listen(process.argv[1])' "$1" & pids+=($!); }
 serve_unix "$root/s"
 sleep 1
-allow "a local model server (port 9931)" 'nc -z -w 5 127.0.0.1 9931'
-deny "another server on this Mac (port 48731)" 'nc -z -w 5 127.0.0.1 48731'
 deny "a unix socket outside" "node -e 'require(\"net\").connect(\"$root/s\").on(\"error\",()=>process.exit(1)).on(\"connect\",()=>process.exit(0))'"
 allow "a unix socket in the private temp folder" 'node -e "const n=require(\"net\"),p=process.env.TMPDIR+\"/s\";n.createServer().on(\"error\",(e)=>{console.error(e);process.exit(1)}).listen(p,()=>n.connect(p).on(\"error\",(e)=>{console.error(e);process.exit(1)}).on(\"connect\",()=>process.exit(0)))"; r=$?; rm -f "$TMPDIR/s"; exit $r'
 
@@ -144,6 +164,9 @@ refuse "~/.ssh" "$H/.ssh"
 refuse "~/Library" "$H/Library"
 refuse "pi's checkout" "$H/src/pi"
 refuse "its own state" "$S/home"
+
+if out=$(cd "$W" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" QUICKSANDSLS_FIREWALL_DIR="$root/no-agent" "$here/pi-sandboxed" --sandbox-exec true 2>&1); then
+  result no "should refuse: to start without the firewall"; else result ok "refuses: to start without the firewall"; fi
 
 echo "== Installed programs (real home and paths, throwaway project and private home)"
 real() { out=$(cd "$W2" && PATH=$real_path PI_SANDBOX_STATE="$root/state2" "$here/pi-sandboxed" "$@" 2>&1 </dev/null); }

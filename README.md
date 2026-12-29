@@ -164,7 +164,8 @@ inside [Profiles/pi/policy.sb](Profiles/pi/policy.sb). It expects a built checko
 (or `PI_SRC`). Set up once:
 
 ```sh
-ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed   # in this repository
+./build.sh                    # in this repository; the launcher uses the firewall in this build
+ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed
 brew install fd ripgrep       # or pi downloads them from GitHub, without a checksum
 cd ~/src/pi && npm ci --ignore-scripts && npm run build
 ```
@@ -177,9 +178,10 @@ Then start it in a project: `cd ~/src/project && pi-sandboxed`.
   sandbox: git hooks and config, and `.claude`, `.codex`, `.pi`, `.vscode`, `.mcp.json`, `.envrc`
   and similar at the top of the project. So run `git init`, `git remote add` and `pi install -l`
   outside.
-- **Network:** HTTPS to any host, and local model servers on ports 11434 (Ollama), 1234
-  (LM Studio), 8080 (llama.cpp), 8000 (vLLM) and 9931 (pi's default). No plain HTTP, SSH, other
-  local servers, Docker or SSH agent, and nothing can connect in, so test servers don't run there.
+- **Network:** only through the [firewall](#network-firewall), which asks you about each new host,
+  local model servers such as Ollama included. pi has its own rules, under **Terminal Programs** in
+  the window. No DNS lookups, Docker or SSH agent, and nothing can connect in, so test servers don't
+  run there. `pi-sandboxed` won't start if the firewall isn't running.
 - **Environment:** only basic variables and model API keys are passed in. Name others in
   `PI_SANDBOX_ENV`, for example `PI_SANDBOX_ENV="MISTRAL_API_KEY"`.
 
@@ -194,11 +196,11 @@ pi-sandboxed --sandbox-exec codex login --device-auth
 pi can then run `claude -p "..."` and `codex exec - < prompt.txt`. Codex's own sandbox can't start
 inside this one, so the private `~/.codex/config.toml` turns it off; this policy still applies.
 
-What it doesn't stop: Seatbelt can't filter by host, so a command pi runs can send the project, or
-the sign-ins in the private home, to any HTTPS server. And pi can create a new subfolder with its
+What it doesn't stop: the firewall sees which host pi connects to, not what it sends, so a host you
+allow can receive the project or the sign-ins in the private home. And pi can create a new subfolder with its
 own `.git` or `.claude` settings, so look inside one before you run git or an agent in it.
 
-`Profiles/pi/test.sh` checks the policy on your Mac with a throwaway home and project.
+`Profiles/pi/test.sh` checks the policy on your Mac with a throwaway home, project and firewall.
 
 ## Policy parameters
 

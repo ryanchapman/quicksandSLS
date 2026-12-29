@@ -4,10 +4,12 @@
 #   cd ~/src/project && pi-sandboxed [pi arguments]
 #   pi-sandboxed --sandbox-exec claude        run another program in the same sandbox
 #
-# The folder you start it in is the only one pi can change.
+# The folder you start it in is the only one pi can change. It connects only through QuicksandSLS's firewall,
+# which asks you about new sites. Its rules are in QuicksandSLS, under Terminal Programs.
 #
 #   PI_SRC            pi's checkout (default ~/src/pi), already built
 #   PI_SANDBOX_STATE  private home, temp folder and links (default ~/.pi-sandbox)
+#   QUICKSANDSLS_APP  QuicksandSLS.app, if it isn't found by itself
 #   PI_SANDBOX_ENV    names of extra environment variables to pass in, separated by spaces
 set -euo pipefail
 
@@ -100,11 +102,34 @@ enabled = false
 TOML
 fi
 
+# The firewall. Older versions of QuicksandSLS would open their window instead of answering, so look first.
+# The first path is for when this folder is inside the app, the second for a build in this repository.
+quicksand=
+for app in "${QUICKSANDSLS_APP:-}" "$self_dir/../../../.." "$self_dir/../../build/QuicksandSLS.app" \
+  "$HOME/Library/Application Support/QuicksandSLS/QuicksandSLS.app" /Applications/QuicksandSLS.app; do
+  if [ -n "$app" ] && grep -qa -- --firewall-port "$app/Contents/MacOS/QuicksandSLS" 2>/dev/null; then
+    quicksand=$app/Contents/MacOS/QuicksandSLS
+    break
+  fi
+done
+[ -n "$quicksand" ] || die "no QuicksandSLS.app with firewall support for pi was found. Build it with ./build.sh, or set QUICKSANDSLS_APP."
+port=$("$quicksand" --firewall-port pi "$self") || die "QuicksandSLS's firewall did not start."
+case $port in ''|*[!0-9]*) die "QuicksandSLS gave no firewall port." ;; esac
+for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  if nc -z 127.0.0.1 "$port" 2>/dev/null; then break; fi
+  [ "$try" -lt 20 ] || die "QuicksandSLS's firewall is not answering on port $port, so pi could not connect to anything."
+  sleep 0.5
+done
+proxy=http://127.0.0.1:$port
+socks=socks5h://127.0.0.1:$port
+
 # A clean environment: your shell's may hold tokens for other services.
 env=(
   "HOME=$state/home" "TMPDIR=$state/tmp" "CLAUDE_CODE_TMPDIR=$state/tmp"
   "PATH=$state/bin:$(dirname "$node"):/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+  "HTTP_PROXY=$proxy" "http_proxy=$proxy" "HTTPS_PROXY=$proxy" "https_proxy=$proxy"
+  "ALL_PROXY=$socks" "all_proxy=$socks" "NODE_USE_ENV_PROXY=1"
 )
 for name in USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ NO_COLOR TERM TERM_PROGRAM TERM_PROGRAM_VERSION COLORTERM COLUMNS LINES \
   ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY \
@@ -123,7 +148,7 @@ else
 fi
 
 exec /usr/bin/env -i "${env[@]}" /usr/bin/sandbox-exec -f "$self_dir/policy.sb" \
-  -D "HOME=$real_home" -D "WORKSPACE=$workspace" -D "TTY=$tty" \
+  -D "HOME=$real_home" -D "WORKSPACE=$workspace" -D "TTY=$tty" -D "FIREWALL_PORT=$port" \
   -D "PI_HOME=$state/home" -D "PI_TMP=$state/tmp" -D "PI_BIN=$state/bin" -D "PI_DIR=$pi_dir" \
   -D "NODE_ROOT=$node_root" -D "CLAUDE_ROOT=$claude_root" -D "CODEX_ROOT=$codex_root" \
   "$@"
