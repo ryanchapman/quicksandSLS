@@ -31,6 +31,8 @@
 ;;    CLAUDE_ROOT, CODEX_ROOT   their install folders (PI_DIR if missing)
 ;;    FIREWALL_PORT  pi's own port of the firewall proxy on 127.0.0.1
 ;;    TTY         the terminal pi runs in (/dev/null if none)
+;;    STDIN_FILE, STDOUT_FILE, STDERR_FILE   files you redirected pi's input
+;;                or output to (/dev/null if none)
 ;; ------------------------------------------------------------------
 (version 1)
 
@@ -79,6 +81,13 @@
   (path-ancestors (param "NODE_ROOT"))
   (path-ancestors (param "CLAUDE_ROOT"))
   (path-ancestors (param "CODEX_ROOT")))
+
+;; Files you redirected with < or >: size and dates only. They are already
+;; open, but Node looks at them when it starts and crashes if it can't.
+(allow file-read-metadata
+  (literal (param "STDIN_FILE"))
+  (literal (param "STDOUT_FILE"))
+  (literal (param "STDERR_FILE")))
 
 ;; The project, and pi's private home and temp folder. The home holds pi's,
 ;; Claude Code's and Codex's settings, sign-ins and sessions.

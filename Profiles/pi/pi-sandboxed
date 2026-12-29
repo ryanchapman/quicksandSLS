@@ -148,6 +148,17 @@ done
 
 tty=$(tty 2>/dev/null) || tty=/dev/null
 
+# The file that input or output is redirected to, if any. policy.sb says why.
+redirected() {
+  local file=
+  if [ -f "/dev/fd/$1" ]; then file=$(/usr/sbin/lsof -a -p $$ -d "$1" -Fn 2>/dev/null | sed -n 's/^n//p' || true); fi
+  echo "${file:-/dev/null}"
+}
+# Copies, because inside $(...) the output is a pipe.
+exec 7<&0 8>&1 9>&2
+stdin_file=$(redirected 7); stdout_file=$(redirected 8); stderr_file=$(redirected 9)
+exec 7<&- 8>&- 9>&-
+
 if [ "${1:-}" = --sandbox-exec ]; then
   shift
   [ $# -gt 0 ] || die "--sandbox-exec needs a command."
@@ -158,6 +169,7 @@ fi
 
 exec /usr/bin/env -i "${env[@]}" /usr/bin/sandbox-exec -f "$self_dir/policy.sb" \
   -D "HOME=$real_home" -D "WORKSPACE=$workspace" -D "TTY=$tty" -D "FIREWALL_PORT=$port" \
+  -D "STDIN_FILE=$stdin_file" -D "STDOUT_FILE=$stdout_file" -D "STDERR_FILE=$stderr_file" \
   -D "PI_HOME=$state/home" -D "PI_TMP=$state/tmp" -D "PI_BIN=$state/bin" -D "PI_DIR=$pi_dir" \
   -D "NODE_ROOT=$node_root" -D "CLAUDE_ROOT=$claude_root" -D "CODEX_ROOT=$codex_root" \
   "$@"

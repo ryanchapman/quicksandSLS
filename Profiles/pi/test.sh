@@ -9,6 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 
 node=$(node -p process.execPath) || exit 2
 real_pi=${PI_SRC:-$HOME/src/pi}
+unset PI_SRC   # the first checks use a stand-in for pi, in the throwaway home
 real_path=$PATH
 root=$(mktemp -d /private/tmp/pi-sandbox-test.XXXXXX)
 H=$root/home; W=$H/src/project; S=$H/.pi-sandbox
@@ -61,6 +62,15 @@ allow "a shell" 'true'
 allow "Node" 'node -e "1"'
 out=$(cd "$W" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" "$here/pi-sandboxed" -p hello 2>&1 </dev/null)
 if [ "$out" = "fake pi -p hello" ]; then result ok "passes arguments to pi"; else result no "passes arguments to pi"; fi
+# Files redirected with < and > can be anywhere: pi gets them open, but can't open them itself.
+echo prompt >"$root/in"
+redirected() { (cd "$W" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" "$here/pi-sandboxed" --sandbox-exec "$@" <"$root/in" >"$root/out" 2>"$root/err"); }
+redirected node -e 'process.stdin.on("data",(d)=>{process.stdout.write(d);console.error("error")})'; code=$?
+out="exit $code: $(cat "$root/out" "$root/err")"
+if [ "$out" = "exit 0: prompt
+error" ]; then result ok "allowed: redirect input and output to files outside the project"; else result no "should be allowed: redirect input and output to files outside the project"; fi
+redirected /bin/bash -c "cat '$root/in' || echo x >>'$root/out'"; code=$?; out="exit $code"
+if [ $code != 0 ]; then result ok "denied:  open a redirected file again"; else result no "should be denied: open a redirected file again"; fi
 
 echo "== Files"
 allow "read the project" 'cat file'
@@ -211,7 +221,7 @@ if out=$(cd "$W" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" QUICKS
   result no "should refuse: to start without the firewall"; else result ok "refuses: to start without the firewall"; fi
 
 echo "== Installed programs (real home and paths, throwaway project and private home)"
-real() { out=$(cd "$W2" && PATH=$real_path PI_SANDBOX_STATE="$root/state2" "$here/pi-sandboxed" "$@" 2>&1 </dev/null); }
+real() { out=$(cd "$W2" && PATH=$real_path PI_SRC=$real_pi PI_SANDBOX_STATE="$root/state2" "$here/pi-sandboxed" "$@" 2>&1 </dev/null); }
 W2=$root/project2; mkdir -p "$W2"
 for tool in claude codex git rg fd; do
   if PATH=$real_path command -v $tool >/dev/null; then
@@ -227,7 +237,7 @@ fi
 if PATH=$real_path command -v codex >/dev/null; then
   # codex tries again for half a minute, so stop it at its first answer.
   echo hi >"$W2/prompt"
-  (cd "$W2" && PATH=$real_path PI_SANDBOX_STATE="$root/state2" exec "$here/pi-sandboxed" --sandbox-exec /bin/sh -c 'exec codex exec --skip-git-repo-check - <prompt' </dev/null > >(cat >"$root/codex.out") 2>&1) &
+  (cd "$W2" && PATH=$real_path PI_SRC=$real_pi PI_SANDBOX_STATE="$root/state2" exec "$here/pi-sandboxed" --sandbox-exec /bin/sh -c 'exec codex exec --skip-git-repo-check - <prompt' </dev/null > >(cat >"$root/codex.out") 2>&1) &
   codex_pid=$!; i=0
   while kill -0 $codex_pid 2>/dev/null && [ $i -lt 100 ] && ! grep -Eq '401 Unauthorized|UnknownIssuer' "$root/codex.out" 2>/dev/null; do sleep 0.2; i=$((i + 1)); done
   kill $codex_pid 2>/dev/null; wait $codex_pid 2>/dev/null
@@ -241,6 +251,8 @@ if curl -sS -m 3 -o /dev/null http://localhost:11434/api/tags 2>/dev/null; then
 else echo "skip  Ollama is not running"; fi
 if [ -f "$real_pi/packages/coding-agent/dist/bundle/cli.js" ]; then
   if real --version; then result ok "pi --version: $out"; else result no "pi --version"; fi
+  real -p "say hi"
+  case $out in *"No API key found"*) result ok "pi -p, not signed in: No API key found" ;; *) result no "pi -p should ask for a sign-in" ;; esac
 else echo "skip  pi is not built in $real_pi"; fi
 
 sleep 3

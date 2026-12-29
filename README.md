@@ -186,8 +186,6 @@ Then start it in a project: `cd ~/src/project && pi-sandboxed`.
   later (not 23), because older ones ignore the proxy settings. pi's own requests don't depend on this.
 - **Terminal and services:** it can't type into your terminal, and can't reach the clipboard, other
   apps or your keychains. Only the macOS services in the policy's list are open.
-- **Redirecting:** `pi-sandboxed ... > file` works only for a file in the project. Node crashes at
-  startup if its output goes to a file it can't look at. Elsewhere, use `| cat > file`.
 - **Environment:** only basic variables and model API keys are passed in. Name others in
   `PI_SANDBOX_ENV`, for example `PI_SANDBOX_ENV="MISTRAL_API_KEY"`.
 
