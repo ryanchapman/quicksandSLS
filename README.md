@@ -165,7 +165,7 @@ electron-updater feed, not a Squirrel one), so rebuild the copy to update it.
 Pi Roam is the Mac app in pi's repository. Apply
 [pi-roam.patch](Profiles/pi-roam/pi-roam.patch) and build it yourself. The patch
 removes its automatic requests to pi.dev, turns its remote access plugin (Radius) off by default,
-and makes its page use the firewall. That page is loaded by macOS's WebKit processes, which run
+takes out its updater (Sparkle), and makes its page use the firewall. That page is loaded by macOS's WebKit processes, which run
 outside every app's sandbox, so an
 unpatched Pi Roam would go around the firewall.
 
