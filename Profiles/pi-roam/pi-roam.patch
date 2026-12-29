@@ -385,3 +385,89 @@
  	"src/api/v1/web/links.ts",
  	"src/api/v1/worker.ts",
  	"src/bin.ts",
+--- a/apps/roam/plugins/control/test/sources-object.test.ts
++++ b/apps/roam/plugins/control/test/sources-object.test.ts
+@@ -587,6 +587,17 @@
+ 	});
+ });
+ 
++/** Command `name` of the control plugin, run with `args` as the socket gives them. */
++async function run(name: string, args?: JsonValue): Promise<unknown> {
++	const commands = await w.host.registry(ServerCommands, context);
++	const command = commands.value.get(name);
++	assert.ok(command !== undefined, name);
++	return command.run(context, args);
++}
++
++/** Turns the update checks' own runs on, which are off until someone does. */
++const checkAutomatically = () => withSources((sources, ctx) => sources.setAutomatic({ on: true }, ctx));
++
+ describe("the update checks", () => {
+ 	// Astra, ERNDL-1737 5a/5b review (1): a changed request's fallback copy was checked, its offer credited to the new
+ 	// request (an absent branch's update installing HEAD).
+@@ -619,21 +630,28 @@
+ 		});
+ 	});
+ 
+-	it("run once at a start of the server: a store that never ran is due at once", async () => {
++	it("don't run by themselves until switched on; then a store that never ran is due at once", async () => {
+ 		base.list([listedSource(POLLS)]);
+ 		await eventually(
++			async () =>
++				((await run("plugin-sources")) as { readonly sources: readonly { readonly source: string }[] }).sources,
++			(rows) => rows.length === 1,
++		);
++		assert.deepEqual(base.asked.checks, []);
++		await checkAutomatically();
++		await eventually(
+ 			() => base.asked.checks,
+ 			(checks) => checks.includes(KEY),
+ 		);
+ 	});
+ 
+-	it("their own runs switched off stay off after the store is closed and opened again", async () => {
++	it("their own runs switched on stay on after the store is closed and opened again", async () => {
+ 		const dir = await mkdtemp(join(tmpdir(), "pi-roam-sources-store-"));
+ 		try {
+ 			const at = join(dir, "store.sqlite");
+ 			let held = await opened(at);
+ 			await held.host.root(
+-				async (ctx) => (await ctx.get(SourcesObject, {})).setAutomatic({ on: false }, ctx),
++				async (ctx) => (await ctx.get(SourcesObject, {})).setAutomatic({ on: true }, ctx),
+ 				context,
+ 			);
+ 			await held.close(context);
+@@ -641,8 +659,8 @@
+ 			try {
+ 				await held.host.root(async (ctx) => {
+ 					const sources = await ctx.get(SourcesObject, {});
+-					await until(sources.updates, (updates) => !updates.automatic, within("the switch read back", ctx));
+-					assert.equal(sources.updates.value.automatic, false, "the switch persisted");
++					await until(sources.updates, (updates) => updates.automatic, within("the switch read back", ctx));
++					assert.equal(sources.updates.value.automatic, true, "the switch persisted");
+ 				}, context);
+ 			} finally {
+ 				await held.close(context);
+@@ -663,6 +681,7 @@
+ 		const to = { kind: "npm", name: "@acme/polls", version: "1.3.0" } as const;
+ 		base.checks.set(POLLS, { kind: "available", to, blocked: null });
+ 		base.list([listedSource(POLLS)]);
++		await checkAutomatically();
+ 		const owner = await machineOwner(w, context);
+ 		await w.host.root(
+ 			async (ctx) => {
+@@ -677,14 +696,6 @@
+ });
+ 
+ describe("the source commands (pi-roam plugin)", () => {
+-	/** Command `name` of the control plugin, run with `args` as the socket gives them. */
+-	async function run(name: string, args?: JsonValue): Promise<unknown> {
+-		const commands = await w.host.registry(ServerCommands, context);
+-		const command = commands.value.get(name);
+-		assert.ok(command !== undefined, name);
+-		return command.run(context, args);
+-	}
+-
+ 	it("an install without asking adds the source, answering its lines and whether it failed", async () => {
+ 		const staged = stagedSource(POLLS, "1.2.0", "acme.polls");
+ 		base.stagings.set(POLLS, staged);
