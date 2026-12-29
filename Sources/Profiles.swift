@@ -74,6 +74,9 @@ struct Profile: Identifiable, Hashable {
         let keychain: Keychain?
         let update: Update?
         let appSettings: [AppSetting]?
+        /// Environment for the app and everything it starts (`~` is expanded),
+        /// e.g. to give the agents it runs homes of their own.
+        let env: [String: String]?
         /// Lets QuicksandSLS sync Claude Code sessions between the original
         /// app and the copy (SessionSync).
         let sessionSync: SessionSync.Spec?

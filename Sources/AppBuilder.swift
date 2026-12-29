@@ -218,7 +218,8 @@ enum AppBuilder {
 
         try writeSandboxFiles(copy: output, chromiumFrom: app, isElectron: info.isElectron,
                               userPolicy: policyText, params: params, launchArgs: launchArgs,
-                              helperExecutables: helperExecutables, firewall: recipe?.firewall, log: log)
+                              helperExecutables: helperExecutables, env: recipe?.env ?? [:],
+                              firewall: recipe?.firewall, log: log)
 
         if let recipe {
             try recipe.write(to: resources)
@@ -293,7 +294,8 @@ enum AppBuilder {
     /// wrapped. Used by build and by reconfigure.
     static func writeSandboxFiles(copy: URL, chromiumFrom: URL, isElectron: Bool, userPolicy: String,
                                   params: [String: String], launchArgs: [String],
-                                  helperExecutables: [String], firewall: FirewallLink?,
+                                  helperExecutables: [String], env extraEnv: [String: String],
+                                  firewall: FirewallLink?,
                                   log: Log) throws {
         let fm = FileManager.default
         let resources = copy.appendingPathComponent("Contents/Resources")
@@ -339,9 +341,13 @@ enum AppBuilder {
         let envDest = resources.appendingPathComponent(envName)
         let shellDest = resources.appendingPathComponent(shellName)
         for dest in [envDest, shellDest] where fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+        var env = extraEnv.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }
+        if !env.isEmpty { log("Environment: \(env.joined(separator: " "))") }
+        if let firewall { env += FirewallRules.environment(firewall).map { "\($0.0)=\($0.1)" } }
+        if !env.isEmpty {
+            try (env.joined(separator: "\n") + "\n").write(to: envDest, atomically: true, encoding: .utf8)
+        }
         if let firewall {
-            let env = FirewallRules.environment(firewall).map { "\($0.0)=\($0.1)" }.joined(separator: "\n") + "\n"
-            try env.write(to: envDest, atomically: true, encoding: .utf8)
             // Login shells started by the copy get the same environment.
             try FirewallRules.loginShellWrapper(firewall).write(to: shellDest, atomically: true, encoding: .utf8)
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shellDest.path)
@@ -417,6 +423,7 @@ enum AppBuilder {
         if let id = recipe.profileID, let profile = Profile.builtIn().first(where: { $0.id == id }) {
             log("Using the \(profile.name) profile's current policy.")
             recipe.appSettings = profile.spec.appSettings ?? []
+            recipe.env = profile.spec.env
             if fm.fileExists(atPath: sourceDest.path) { try fm.removeItem(at: sourceDest) }
             try fm.copyItem(at: profile.policyURL, to: sourceDest)
         }
@@ -440,7 +447,8 @@ enum AppBuilder {
 
         try writeSandboxFiles(copy: copy, chromiumFrom: copy, isElectron: info.isElectron,
                               userPolicy: userPolicy, params: recipe.params, launchArgs: recipe.launchArgs,
-                              helperExecutables: helperExecutables, firewall: recipe.firewall, log: log)
+                              helperExecutables: helperExecutables, env: recipe.env ?? [:],
+                              firewall: recipe.firewall, log: log)
         try recipe.write(to: resources)
         for setting in recipe.appSettings { try setting.apply(log: log) }
         try sign(copy, helperApps: helperApps, keepSignature: nestedOriginal(in: copy) != nil, log: log)

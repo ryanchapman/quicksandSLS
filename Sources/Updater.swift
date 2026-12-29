@@ -227,6 +227,7 @@ enum Updater {
         if let id = recipe.profileID, let profile = Profile.builtIn().first(where: { $0.id == id }) {
             policy = profile.policyURL
             next.appSettings = profile.spec.appSettings ?? []
+            next.env = profile.spec.env
             log("Using the \(profile.name) profile's current policy and app settings.")
         } else {
             policy = copy.appendingPathComponent("Contents/Resources/\(BuildRecipe.sourcePolicyName)")

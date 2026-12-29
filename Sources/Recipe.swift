@@ -17,6 +17,8 @@ struct BuildRecipe: Codable {
     var keepSignature: Bool?
     var update: Profile.Update?
     var appSettings: [Profile.AppSetting]
+    /// The profile's extra environment. Missing in older recipes.
+    var env: [String: String]?
     /// The network firewall, if the copy has one.
     var firewall: FirewallLink?
 

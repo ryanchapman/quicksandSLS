@@ -1,0 +1,387 @@
+--- a/apps/roam/docs/target-api.md
++++ b/apps/roam/docs/target-api.md
+@@ -6264,7 +6264,7 @@
+   use. A changed identity, an ended session or another gateway asks for a fresh sign-in (`account`, `AccountState`,
+   `SignInAgainWhy`). The plugin and pi-ai share `radiusGateway` (`/v1/server`: `PI_ROAM_RADIUS_GATEWAY`'s origin,
+   `https:` or a loopback `http:`, else Radius's own). `PI_ROAM_MODEL_CATALOG` names, by the same rule, where the server
+-  fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`, pi.dev otherwise; a bad value is reported, naming the
++  fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`, nowhere otherwise; a bad value is reported, naming the
+   variable, and turns them off instead of stopping the server). A credential is bound to the gateway that issued it:
+   pi-ai refuses a different one before request auth, credential refresh or catalog refresh. A non-default gateway lists
+   Radius's models once its `/v1/config` answered (below: pi-ai ships Radius's models for Radius's own gateway only).
+@@ -7659,8 +7659,8 @@
+ | any | an app's own registries | `<plugin>Plugin.registry` in the app's contract: what other plugins contribute to the app, used as the app decides. The coding app's (section 20; in its web contract, `/v1/web/coding`, with their entry types, so any plugin contributes): `CodingRailSections` (`pi.coding.rail-sections`: the rail's header controls and groups, `{ slot, part, order, component }`, by order within their slot, each holding what it draws), `CodingRailRows` (`pi.coding.rail-rows`: a kind's rows' icon, line and menu items, the first in plugin order winning a kind), `CodingRailActions` (`pi.coding.rail-actions`: menu items on rows of any kind); each facet one array, a repeated part or id reported and the first kept; the session frame's parts are not the coding app's own but the transcript plugin's `SessionParts` (section 18); a contribution to an app's registry needs that app's plugin installed: without it, it is reported (`registry_undeclared`) and ignored | |
+ 
+ The base's own registries for plugins (`/v1/server`, `/v1/worker`): `pi.server-runtime` (`ServerRuntime`; its
+-`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ROAM_MODEL_CATALOG`'s origin, else pi.dev;
+-`null` fetches none, `testServer`'s by default, its option `modelCatalogOrigin` a test's stand-in; `startCheck`
++`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ROAM_MODEL_CATALOG`'s origin, else `null`,
++which fetches none, `testServer`'s by default, its option `modelCatalogOrigin` a test's stand-in; `startCheck`
+ (which may answer `policy`, a device policy the start would refuse), `failedStarts` and `log` are the restart's,
+ section 21 "Plugins"; `config`, the config reader, section 28 (a plugin reads its config file through `configFile`);
+ `plugins.change` and `plugins.owed`, the ordering point for what runs, section 21 "On and off"; `plugins.rows()` and
+@@ -9834,8 +9834,8 @@
+ needing its own), update (what the last check found; one source named without a check result resolved now, also one
+ whose copy is lost, nothing when that is what runs or it is pinned: "nothing to update"), Retry (a `follow`), the update
+ checks (sources that follow something, are admitted and run what their request asks, not a changed request's fallback,
+-four at a time; stored with what they judged in `pi.control.sources-store`) and their schedule (once at a start of the
+-server, then a day after the last run, and by hand; off by the app's switch or `plugins.updateChecks` in the Pi's
++four at a time; stored with what they judged in `pi.control.sources-store`) and their schedule (by hand; once at a start of
++the server, then a day after the last run, only where turned on by the app's switch or `plugins.updateChecks` in the Pi's
+ `pi.json`). Two lanes: fetches one at a time, submissions in their own, so a submission never waits behind a fetch. The
+ live reconcile gives an owner's source that needs work one attempt per set of inputs (inputs that changed while an
+ attempt ran get theirs once it settles; an unshadowed source follows without a fetch when its approved copy is on disk
+--- a/apps/roam/plugins/control/README.md
++++ b/apps/roam/plugins/control/README.md
+@@ -13,8 +13,9 @@
+   switches, each plugin's details, files and topics, Check again, and the device policy over plugins. The Plugins page
+   draws it.
+ - **The plugin sources** (`pi.control.sources`, on the server): the npm packages, git repositories and folders the Pi
+-  installs plugins from, as the owner, the command and the agents see them; their update checks run once a day (and
+-  at the server's start), reading registries and remotes only, never installing.
++  installs plugins from, as the owner, the command and the agents see them; their update checks run by hand,
++  and once a day (and at the server's start) only once Check automatically is turned on, reading registries and
++  remotes only, never installing.
+ - **The agents' tools** (namespace `pi__control__plugins`, behind code mode, where the plugin tools thing in effect has
+   their switches on; its own `make`, `config` and `switch` in `pi__control__tools`), over
+   `pi.control.agent-plugins`, admitted for a session's own worker only, and their cards in the transcript.
+@@ -114,7 +115,8 @@
+ 
+ - `pi.json` (`~/.config/pi/server/<name>/pi.json`): `plugins.off` and `plugins.on` switch plugins (read at the start
+   and live after it; such a switch is disabled on the page, "Set in pi.json"); `plugins.sources` lists plugin sources
+-  (a relative folder from the file's folder); `plugins.updateChecks` turns the update checks off or on. The device
++  (a relative folder from the file's folder); `plugins.updateChecks` turns the daily update checks on or off
++  (off unless said). The device
+   policy may add required sources and deny plugins.
+ - `pi-roam apply`, `pi-roam restart`, `pi-roam stop`, `pi-roam config`, `pi-roam config check`, `pi-roam plugin list`,
+   `pi-roam plugin on|off`, `pi-roam plugin install|remove|update|retry|check-updates|sources`, `pi-roam plugin new`: the
+--- a/apps/roam/plugins/control/sources-store.ts
++++ b/apps/roam/plugins/control/sources-store.ts
+@@ -59,7 +59,7 @@
+ const UpdateSchedule = controlPlugin.document("update-schedule", {
+ 	version: 1,
+ 	schema: obj({ lastRunAt: EpochMs, automatic: bool() }),
+-	initial: () => ({ lastRunAt: NO_TIME, automatic: true }),
++	initial: () => ({ lastRunAt: NO_TIME, automatic: false }),
+ 	persist: true,
+ 	// One small value that rarely changes: a checkpoint each time keeps it a single row.
+ 	checkpointWhen: () => true,
+--- a/apps/roam/plugins/harness/runtime.ts
++++ b/apps/roam/plugins/harness/runtime.ts
+@@ -481,9 +481,9 @@
+ 			{
+ 				models: () => parts.models,
+ 				// Every model request through the harness (runs, compaction, hooks, tools, the prompt cache refreshes that
+-				// replay a request's options) ends its `User-Agent` in `pi-roam`. The attribution is pi's on purpose (Durable's
+-				// default, `PI_ATTRIBUTION`): OpenRouter counts Roam's requests in pi's app and keeps that app's title.
+-				identity: { client: "pi-roam" },
++				// replay a request's options) sends a bare `pi` as its `User-Agent`, without version or platform, and no attribution
++				// headers (OpenRouter's app rankings, NVIDIA's invoke origin, OpenCode's client), as the terminal pi does.
++				identity: { userAgent: "short", client: "", attribution: null },
+ 				registry,
+ 				// The base selection is the harness's: every installed extension but the conversations' own replies, and
+ 				// code mode only while it is on.
+--- a/apps/roam/plugins/harness/test/runtime.test.ts
++++ b/apps/roam/plugins/harness/test/runtime.test.ts
+@@ -208,13 +208,13 @@
+ 			assert.equal(await settled(harness, await submitting), "done");
+ 		});
+ 
+-	it("names Pi Roam in its model request's identity, its attribution pi's", async () => {
++	it("sends no client name and no attribution in its model request's identity", async () => {
+ 		world = await harnessWorld(context);
+ 		const harness = await world.harness(context);
+-		const seen: { client: string | undefined; attribution: string | undefined }[] = [];
++		const seen: unknown[] = [];
+ 		FAUX.setResponses([
+ 			(_context, options) => {
+-				seen.push({ client: options?.identity?.client, attribution: options?.identity?.attribution?.name });
++				seen.push(options?.identity);
+ 				return fauxAssistantMessage("ok");
+ 			},
+ 		]);
+@@ -222,7 +222,7 @@
+ 		world.hold(holdingOf({ [ModelProviderKind.name]: [PROVIDER] }));
+ 		const id = await harness.submit(undefined, { text: "hi", requestId: "r-identity", author: SENDER }, context);
+ 		assert.equal(await settled(harness, id), "done");
+-		assert.deepEqual(seen, [{ client: "pi-roam", attribution: "pi" }]);
++		assert.deepEqual(seen, [{ userAgent: "short", client: "", attribution: null }]);
+ 	});
+ 
+ 	it("after a restart, runs on a model changed while the worker was down", async () => {
+--- a/apps/roam/plugins/providers/README.md
++++ b/apps/roam/plugins/providers/README.md
+@@ -93,8 +93,9 @@
+ - **Keys never leave the server:** keys and header values are resolved on the server for each request and go only to
+   the session's worker as that request's auth, in memory; `pi-roam config`, Settings, the reports and the agents see
+   only that a key or a header is set. Credentials are kept in Secrets.
+-- **Models' catalogs:** a built-in provider's models are pi-ai's shipped list, with pi.dev's newer catalog of the
+-  provider over them, checked every 4 hours while held and at a Refresh; an OpenRouter or Radius login lists its own
++- **Models' catalogs:** a built-in provider's models are pi-ai's shipped list; nothing asks pi.dev for newer ones.
++  Only where `PI_ROAM_MODEL_CATALOG` names an origin is its newer catalog of the provider laid over them, checked every
++  4 hours while held and at a Refresh; an OpenRouter or Radius login lists its own
+   account's models. A compatible endpoint has no catalog.
+ - **Prompt cache:** `retention` is the tier the agents' requests ask for (`short` by default); "Keep cache warm" (on by
+   default) has a session's worker send a conversation's last request again with a one-token cap before its cache entry
+@@ -152,8 +153,8 @@
+ "kinds": { "pi.providers.model-provider": { "make": "none" }, "pi.providers.radius": { "make": "kind" } }
+ ```
+ 
+-**`PI_ROAM_MODEL_CATALOG`** names where the server fetches live model catalogs (pi.dev otherwise; `https:` or a loopback
+-`http:`); a bad value is reported and turns them off instead of stopping the server. The fetched catalogs are saved in
++**`PI_ROAM_MODEL_CATALOG`** names where the server fetches live model catalogs (nowhere unless set; `https:` or a
++loopback `http:`); a bad value is reported and turns them off instead of stopping the server. The fetched catalogs are saved in
+ the server's cache folder (`models/<provider>.json`).
+ 
+ ## More
+--- a/apps/roam/plugins/radius/README.md
++++ b/apps/roam/plugins/radius/README.md
+@@ -1,5 +1,8 @@
+ # Radius
+ 
++**Off unless switched on** (`"default": "off"` in `plugin.json`): it opens this Pi to the internet and lets the account's
++other Pis run commands on this device. An owner turns it on under Plugins, or `pi.json` with `plugins.on`.
++
+ The Pi's sign-in to Radius: its models, its MCP server, its machines and remote access through Radius. One owner signs
+ the Pi in once, at Global → Radius; switches there decide what uses that sign-in. This doc says what each switch
+ gives people and agents, who may turn it, and how `pi.json` may set and lock it.
+--- a/apps/roam/plugins/radius/plugin.json
++++ b/apps/roam/plugins/radius/plugin.json
+@@ -4,5 +4,6 @@
+ 	"title": "Radius",
+ 	"description": "The Pi's sign-in to Radius: its models, its MCP server, its machines and remote access through Radius.",
+ 	"icon": "cloud",
++	"default": "off",
+ 	"requires": ["pi.auth", "pi.secrets", "pi.sign-in"]
+ }
+--- a/apps/roam/src/api/v1/shared/providers.ts
++++ b/apps/roam/src/api/v1/shared/providers.ts
+@@ -32,15 +32,15 @@
+ 	return configuredOrigin("PI_ROAM_RADIUS_GATEWAY", DEFAULT_RADIUS_GATEWAY);
+ }
+ 
+-/** pi.dev, where live model catalogs come from unless `PI_ROAM_MODEL_CATALOG` names another origin. */
+-const PI_DEV = "https://pi.dev";
+-
+ /**
+- * Where this Pi's server fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`), by `radiusGateway`'s rule:
+- * `PI_ROAM_MODEL_CATALOG`'s origin when set, else pi.dev. Any other value throws, naming the variable.
++ * Where this Pi's server fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`): `PI_ROAM_MODEL_CATALOG`'s
++ * origin when set, by `radiusGateway`'s rule, else nowhere (`null`): the models are the shipped ones, and nothing asks
++ * pi.dev. A catalog also sets a model's address, so a remote one decides where prompts and keys go. Any other value
++ * throws, naming the variable.
+  */
+-export function modelCatalogOrigin(): string {
+-	return configuredOrigin("PI_ROAM_MODEL_CATALOG", PI_DEV);
++export function modelCatalogOrigin(): string | null {
++	const configured = process.env.PI_ROAM_MODEL_CATALOG;
++	return configured === undefined || configured === "" ? null : configuredOrigin("PI_ROAM_MODEL_CATALOG", configured);
+ }
+ 
+ /**
+--- a/apps/roam-mac/PiKit/Sources/Page/PageHost.swift
++++ b/apps/roam-mac/PiKit/Sources/Page/PageHost.swift
+@@ -42,6 +42,7 @@
+ 	init(storeID: UUID, downloads: Downloads?, open: @escaping @MainActor (URL) -> Void) {
+ 		var configuration = WebPage.Configuration()
+ 		store = WKWebsiteDataStore(forIdentifier: storeID)
++		store.proxyConfigurations = PageProxy.configurations(ProcessInfo.processInfo.environment)
+ 		configuration.websiteDataStore = store
+ 		self.downloads = downloads
+ 		bridge = HostBridge(configuration: &configuration)
+--- a/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift
++++ b/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift
+@@ -0,0 +1,33 @@
++// The proxy a page's own requests go through: `HTTPS_PROXY`'s, when the app is started with one (a firewall that asks
++// about each site, as QuicksandSLS's). WebKit makes a page's requests in processes of the system's, which read no
++// environment and run outside a sandbox the app is started in, so a widget an agent wrote could reach any site past
++// such a firewall. The Pi's own page on this Mac is loaded directly. No request falls back to a direct connection.
++
++import Foundation
++import Network
++
++enum PageProxy {
++	/// The hosts that are this Mac, reached directly.
++	static let direct = ["127.0.0.1", "localhost"]
++
++	/// The proxies for a page's data store: `HTTPS_PROXY`'s in `environment`, none without one.
++	static func configurations(_ environment: [String: String]) -> [ProxyConfiguration] {
++		guard let endpoint = endpoint(environment) else { return [] }
++		var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
++		proxy.excludedDomains = direct
++		proxy.allowFailover = false
++		return [proxy]
++	}
++
++	/// The proxy `HTTPS_PROXY` (else `https_proxy`) names: an `http:` address with a host and a port.
++	///
++	/// Any other value that is set gives a closed port of this Mac: a proxy that was asked for and can't be used never
++	/// means none.
++	static func endpoint(_ environment: [String: String]) -> NWEndpoint? {
++		guard let text = environment["HTTPS_PROXY"] ?? environment["https_proxy"], !text.isEmpty else { return nil }
++		guard let url = URLComponents(string: text), url.scheme == "http", let host = url.host, !host.isEmpty,
++			let number = url.port, let value = UInt16(exactly: number), let port = NWEndpoint.Port(rawValue: value)
++		else { return .hostPort(host: "127.0.0.1", port: 1) }
++		return .hostPort(host: NWEndpoint.Host(host), port: port)
++	}
++}
+--- a/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift
++++ b/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift
+@@ -0,0 +1,26 @@
++import Network
++import Testing
++
++@testable import PiKit
++
++/// The proxy a page's requests go through (PageProxy.swift).
++struct PageProxyTests {
++	@Test func noneWithoutAVariable() {
++		#expect(PageProxy.configurations([:]).isEmpty)
++		#expect(PageProxy.configurations(["HTTPS_PROXY": ""]).isEmpty)
++	}
++
++	@Test func theVariablesProxyWithoutFailover() throws {
++		let environment = ["HTTPS_PROXY": "http://127.0.0.1:47103"]
++		#expect(PageProxy.endpoint(environment) == .hostPort(host: "127.0.0.1", port: 47103))
++		let proxy = try #require(PageProxy.configurations(environment).first)
++		#expect(proxy.allowFailover == false)
++		#expect(proxy.excludedDomains == ["127.0.0.1", "localhost"])
++	}
++
++	@Test func anUnusableProxyBlocks() {
++		for text in ["nonsense", "http://127.0.0.1", "socks5://127.0.0.1:1080"] {
++			#expect(PageProxy.endpoint(["HTTPS_PROXY": text]) == .hostPort(host: "127.0.0.1", port: 1))
++		}
++	}
++}
+--- a/apps/roam-mac/README.md
++++ b/apps/roam-mac/README.md
+@@ -152,7 +152,8 @@
+ scripts/package-app.sh                 # build/Pi Roam Dev.app as it ships: build, payload, unsigned app, signed, smoke test
+ scripts/dmg.sh "build/Pi Roam Dev.app"  # build/dist/Pi-Roam-Dev.dmg of the signed app (volume "Pi Roam Dev"), at most 150 MB
+ PI_VARIANT=public scripts/package-app.sh   # build/Pi Roam.app, the public variant (dmg.sh: build/dist/Pi-Roam.dmg)
+-scripts/nightly-daemons.sh ../../packages/env  # the nightly's pi-env daemons into packages/env/bin, which package-app.sh needs
++scripts/source-daemons.sh ../../packages/env   # this Mac's pi-env daemon built from these sources, then PI_LOCAL_DAEMONS=1 for the scripts above
++scripts/nightly-daemons.sh ../../packages/env  # or the nightly's prebuilt daemons for every system, from dl.earendil.com
+ ```
+ 
+ It needs the checkout installed (at the root: `npm ci --ignore-scripts`, then `npm run hydrate:model-data`), Node 26 on
+--- a/apps/roam-mac/scripts/sign-app.sh
++++ b/apps/roam-mac/scripts/sign-app.sh
+@@ -95,6 +95,10 @@
+ work="$(mktemp -d)"
+ trap 'rm -rf "$work"' EXIT
+ grep -v -e '^#' -e '^$' scripts/pins/payload-code.txt >"$work/code"
++# A local build with daemons of scripts/source-daemons.sh has none for Intel Macs; never a release.
++if [ "$identity" = "-" ] && [ "${PI_LOCAL_DAEMONS:-}" = 1 ]; then
++	grep -v pi-env-darwin-x64 "$work/code" >"$work/own" && mv "$work/own" "$work/code"
++fi
+ # Every native file of the bundle, `<kind>\t<path in the app>`, by its first bytes: a thin Mach-O file's magic in
+ # either byte order; a universal one's 0xcafebabe or 0xcafebabf followed by 1 to 24 architectures (Java's class files
+ # share the magic, with a version of 45 or more next); ELF's 0x7f "ELF"; PE's "MZ" with "PE\0\0" at the offset its
+--- a/apps/roam-mac/scripts/source-daemons.sh
++++ b/apps/roam-mac/scripts/source-daemons.sh
+@@ -0,0 +1,33 @@
++#!/bin/bash
++# Puts pi-env's daemon for this Mac, built from this checkout's sources, into <pi-env folder>/bin for a local build of
++# the app (scripts/package-app.sh), instead of scripts/nightly-daemons.sh's prebuilt ones from dl.earendil.com, whose
++# binaries nobody here has checked. The other systems' daemons, which Pi Roam only sends to machines it reaches over
++# SSH, are a script that says it was not built: such a machine can't be used from this build. A bin/ there before is
++# replaced. Needs cargo (its crates come from crates.io, pinned with their hashes by Cargo.lock).
++#
++#   ./scripts/source-daemons.sh <pi-env folder>     (usually the checkout's packages/env)
++#
++# The build then needs PI_LOCAL_DAEMONS=1 for scripts/sign-app.sh, which else wants every Mac daemon to be native code.
++set -euo pipefail
++unset CDPATH
++target="$(cd "${1:?usage: source-daemons.sh <pi-env folder>}" && pwd -P)"
++[ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || {
++	echo "source-daemons: this needs an Apple Silicon Mac" >&2
++	exit 1
++}
++(cd "$target/daemon" && cargo build --locked --release)
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT
++for system in android-arm64 android-x64 darwin-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
++	file=pi-env
++	case "$system" in windows-*) file=pi-env.exe ;; esac
++	mkdir -p "$work/bin/pi-env-$system"
++	printf '#!/bin/sh\necho "pi-env: this build of Pi Roam carries no daemon for %s" >&2\nexit 1\n' "$system" \
++		>"$work/bin/pi-env-$system/$file"
++done
++mkdir "$work/bin/pi-env-darwin-arm64"
++cp "$target/daemon/target/release/pi-env" "$work/bin/pi-env-darwin-arm64/pi-env"
++chmod -R 755 "$work/bin"
++rm -rf "${target:?}/bin"
++mv "$work/bin" "$target/bin"
++"$target/bin/pi-env-darwin-arm64/pi-env" --version
+--- a/apps/roam/src/api/v1/testing/test-server.ts
++++ b/apps/roam/src/api/v1/testing/test-server.ts
+@@ -358,6 +358,9 @@
+ 	}
+ }
+ 
++/** The built-ins that are off until switched, which a test server runs like any other (`leaveOut` leaves them out). */
++const ON_IN_TESTS: ReadonlyMap<PluginName, boolean> = new Map([["pi.radius" as PluginName, true]]);
++
+ /** No switch set anywhere: what a root judged alone selects by (each plugin's manifest default). */
+ const NO_SWITCHES: SelectionInputs = {
+ 	denied: new Map(),
+@@ -638,6 +641,7 @@
+ 				...(options.builtIn === undefined && INSTALLED ? { installed: true } : {}),
+ 				tested: [tested],
+ 				omitted,
++				defaults: ON_IN_TESTS,
+ 				// This process loaded the server's code: its module is the start script whose graph is recorded.
+ 				bases: recorded ? { kind: "recorded", bootstrap: SERVER_MODULE } : { kind: "installed" },
+ 				port: 0,
+--- a/apps/roam/src/plugin-switches.ts
++++ b/apps/roam/src/plugin-switches.ts
+@@ -30,6 +30,8 @@
+ 	readonly file: FileSwitches;
+ 	/** The app's switches (the selection store's `switches`). */
+ 	readonly switches: ReadonlyMap<PluginName, boolean>;
++	/** What a test server takes for these plugins' manifest `default` (`ServerOptions.defaults`). */
++	readonly defaults?: ReadonlyMap<PluginName, boolean>;
+ };
+ 
+ /** The Pi's `pi.json` on and off lists, each entry with its source. A name in both is in neither. */
+@@ -116,7 +118,7 @@
+ 	if (lock !== undefined) return { kind: "locked", ...lock };
+ 	const app = inputs.switches.get(name);
+ 	if (app !== undefined) return { kind: "free", on: app, from: "app" };
+-	return { kind: "free", on: manifest.default === "on", from: "default" };
++	return { kind: "free", on: inputs.defaults?.get(name) ?? manifest.default === "on", from: "default" };
+ }
+ 
+ /** What locks `name` on or off, if anything does: the device policy's deny, the base, the Pi's file. */
+--- a/apps/roam/src/server.ts
++++ b/apps/roam/src/server.ts
+@@ -187,6 +187,8 @@
+ 	 * (`required-plugins.ts`).
+ 	 */
+ 	readonly omitted?: ReadonlySet<PluginName>;
++	/** What a test helper's server takes for these plugins' manifest `default`: a built-in that is off until switched. */
++	readonly defaults?: ReadonlyMap<PluginName, boolean>;
+ 	/**
+ 	 * What an apply compares of the bases (`base-code.ts`): a checkout's records, with `bootstrap` the server's start
+ 	 * script (`bin.ts` for `pi-roam server`, `SERVER_MODULE` for a server in a test's process); none in a release.
+@@ -557,6 +559,7 @@
+ 			{
+ 				denied: deniedOf(policy),
+ 				file: fileSwitchesOf(options.config.boot),
++				...(options.defaults === undefined ? {} : { defaults: options.defaults }),
+ 				switches: stored.switches,
+ 			},
+ 			{
+--- a/apps/roam/test/radius-boundary.test.ts
++++ b/apps/roam/test/radius-boundary.test.ts
+@@ -22,6 +22,8 @@
+ const KNOWN: ReadonlySet<string> = new Set([
+ 	"src/api/v1/server.ts",
+ 	"src/api/v1/shared/providers.ts",
++	// Runs the Radius plugin in test servers, which is off by default.
++	"src/api/v1/testing/test-server.ts",
+ 	"src/api/v1/web/links.ts",
+ 	"src/api/v1/worker.ts",
+ 	"src/bin.ts",

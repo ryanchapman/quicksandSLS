@@ -267,6 +267,7 @@ final class Model: ObservableObject {
                                  update: autoUpdate ? profile?.spec.update : nil,
                                  appSettings: profile?.spec.appSettings ?? [])
         recipe.keepSignature = keepSignature
+        recipe.env = profile?.spec.env
         if firewall {
             do {
                 let entry = try FirewallStore.register(name: output.deletingPathExtension().lastPathComponent,

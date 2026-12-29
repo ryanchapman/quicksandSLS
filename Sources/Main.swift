@@ -129,6 +129,7 @@ enum Main {
                                      launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
                                      update: nil, appSettings: profile.spec.appSettings ?? [])
             recipe.keepSignature = keep
+            recipe.env = profile.spec.env
             try AppBuilder.build(app: app, policy: profile.policyURL, params: profile.spec.params,
                                  launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
                                  keepSignature: keep, recipe: recipe, output: output,
