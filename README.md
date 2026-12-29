@@ -59,6 +59,9 @@ for selects that profile automatically. Dropping your own `.sb` file switches ba
 | Craft Anything | `ai.storyteller.craft-anything` | [Profiles/craft-anything/policy.sb](Profiles/craft-anything/policy.sb) |
 | T3 Code | `com.t3tools.t3code` | [Profiles/t3code/policy.sb](Profiles/t3code/policy.sb) |
 
+`Profiles/pi` is different: pi runs in the terminal, so it has a launcher instead of a
+`profile.json` and doesn't show up in the window. See [pi](#pi-a-sandboxed-terminal-agent).
+
 A profile is a folder in `Profiles/`, which `build.sh` copies into the app:
 
 ```
@@ -153,6 +156,49 @@ also runs its agents from `~/.t3/agents` under the policy. The copy can't write 
 the launcher you'd run outside the sandbox; T3 Code carries on without it. The copy's own
 updater can't replace the app, and the profile has no `update` source (T3 Code publishes an
 electron-updater feed, not a Squirrel one), so rebuild the copy to update it.
+
+### pi: a sandboxed terminal agent
+
+[pi-sandboxed](Profiles/pi/pi-sandboxed) runs the pi coding agent, and everything pi starts,
+inside [Profiles/pi/policy.sb](Profiles/pi/policy.sb). It expects a built checkout in `~/src/pi`
+(or `PI_SRC`). Set up once:
+
+```sh
+cd ~/src/pi && npm ci --ignore-scripts && npm run build
+brew install fd ripgrep       # or pi downloads them from GitHub, without a checksum
+ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed   # run in this repository
+```
+
+Then start it in a project: `cd ~/src/project && pi-sandboxed`.
+
+- **Files:** pi can change only the folder you start it in, plus a private home and temp folder
+  in `~/.pi-sandbox`. It can't read the rest of your home folder, except the folders of pi, Node,
+  Claude Code and Codex. Nor can it change the project files that would run code outside the
+  sandbox: git hooks and config, and `.claude`, `.codex`, `.pi`, `.vscode`, `.mcp.json`, `.envrc`
+  and similar at the top of the project. So run `git init`, `git remote add` and `pi install -l`
+  outside.
+- **Network:** HTTPS to any host, and local model servers on ports 11434 (Ollama), 1234
+  (LM Studio), 8080 (llama.cpp), 8000 (vLLM) and 9931 (pi's default). No plain HTTP, SSH, other
+  local servers, Docker or SSH agent, and nothing can connect in, so test servers don't run there.
+- **Environment:** only basic variables and model API keys are passed in. Name others in
+  `PI_SANDBOX_ENV`, for example `PI_SANDBOX_ENV="MISTRAL_API_KEY"`.
+
+Claude Code and Codex have separate sign-ins in there; your real `~/.claude` and `~/.codex` stay
+hidden. Sign in once, from any project folder:
+
+```sh
+pi-sandboxed --sandbox-exec claude                     # then /login, and paste the code
+pi-sandboxed --sandbox-exec codex login --device-auth
+```
+
+pi can then run `claude -p "..."` and `codex exec - < prompt.txt`. Codex's own sandbox can't start
+inside this one, so the private `~/.codex/config.toml` turns it off; this policy still applies.
+
+What it doesn't stop: Seatbelt can't filter by host, so a command pi runs can send the project, or
+the sign-ins in the private home, to any HTTPS server. And pi can create a new subfolder with its
+own `.git` or `.claude` settings, so look inside one before you run git or an agent in it.
+
+`Profiles/pi/test.sh` checks the policy on your Mac with a throwaway home and project.
 
 ## Policy parameters
 
