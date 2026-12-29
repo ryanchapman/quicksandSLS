@@ -164,9 +164,9 @@ inside [Profiles/pi/policy.sb](Profiles/pi/policy.sb). It expects a built checko
 (or `PI_SRC`). Set up once:
 
 ```sh
-cd ~/src/pi && npm ci --ignore-scripts && npm run build
+ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed   # in this repository
 brew install fd ripgrep       # or pi downloads them from GitHub, without a checksum
-ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed   # run in this repository
+cd ~/src/pi && npm ci --ignore-scripts && npm run build
 ```
 
 Then start it in a project: `cd ~/src/project && pi-sandboxed`.
