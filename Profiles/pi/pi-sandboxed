@@ -1,0 +1,129 @@
+#!/bin/bash
+# Runs pi inside policy.sb (this folder). Use it in place of `pi`:
+#
+#   cd ~/src/project && pi-sandboxed [pi arguments]
+#   pi-sandboxed --sandbox-exec claude        run another program in the same sandbox
+#
+# The folder you start it in is the only one pi can change.
+#
+#   PI_SRC            pi's checkout (default ~/src/pi), already built
+#   PI_SANDBOX_STATE  private home, temp folder and links (default ~/.pi-sandbox)
+#   PI_SANDBOX_ENV    names of extra environment variables to pass in, separated by spaces
+set -euo pipefail
+
+die() { echo "pi-sandboxed: $*" >&2; exit 1; }
+
+# The real path of a file or folder, following links.
+resolve() {
+  local p=$1 link
+  while [ -L "$p" ]; do
+    link=$(readlink "$p")
+    case $link in /*) p=$link ;; *) p=$(dirname "$p")/$link ;; esac
+  done
+  if [ -d "$p" ]; then (cd "$p" && pwd -P); else echo "$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"; fi
+}
+inside() { case "$1/" in "$2"/*) return 0 ;; esac; return 1; }
+overlaps() { inside "$1" "$2" || inside "$2" "$1"; }
+
+[ "$(uname)" = Darwin ] || die "needs macOS (sandbox-exec)."
+self=$(resolve "${BASH_SOURCE[0]}")
+self_dir=$(dirname "$self")
+real_home=$(resolve "$HOME")
+workspace=$(pwd -P)
+pi_dir=$(resolve "${PI_SRC:-$HOME/src/pi}")
+cli=$pi_dir/packages/coding-agent/dist/bundle/cli.js
+
+state=${PI_SANDBOX_STATE:-$HOME/.pi-sandbox}
+(umask 077; mkdir -p "$state/home" "$state/tmp" "$state/bin")
+state=$(resolve "$state")
+
+# The folder to open for a program: its npm prefix, or else the folder it is in.
+root_of() {
+  local dir
+  case $1 in
+    */lib/node_modules/*) dir=${1%%/lib/node_modules/*} ;;
+    *) dir=$(dirname "$1") ;;
+  esac
+  if inside "$real_home" "$dir"; then die "$1 would open all of $dir to pi. Install it in a folder of its own."; fi
+  echo "$dir"
+}
+# Version managers (asdf, mise) put a small script on PATH that needs your real home. Ask for the real file.
+find_program() {
+  local found
+  found=$(asdf which "$1" 2>/dev/null || mise which "$1" 2>/dev/null || command -v "$1" || true)
+  if [ -n "$found" ]; then resolve "$found"; fi
+}
+
+node=$(node -p process.execPath 2>/dev/null) || die "Node.js was not found."
+node=$(resolve "$node")
+node_root=$(dirname "$(dirname "$node")")
+if inside "$real_home" "$node_root"; then die "$node would open all of $node_root to pi. Install Node in a folder of its own."; fi
+claude=$(find_program claude)
+codex=$(find_program codex)
+claude_root=$pi_dir; codex_root=$pi_dir
+if [ -n "$claude" ]; then claude_root=$(root_of "$claude"); fi
+if [ -n "$codex" ]; then codex_root=$(root_of "$codex"); fi
+
+# The project must not contain, or be inside, anything the sandbox relies on.
+if inside "$real_home" "$workspace"; then die "start it in a project folder, not in $workspace."; fi
+if inside "$workspace" "$real_home"; then
+  case ${workspace#"$real_home"/} in .*|Library|Library/*) die "$workspace is not a project folder." ;; esac
+fi
+for dir in "$state" "$pi_dir" "$self_dir" "$node_root" "$claude_root" "$codex_root"; do
+  if overlaps "$workspace" "$dir"; then die "$workspace overlaps $dir, which pi must not be able to change."; fi
+done
+
+# Links to the real programs, first on PATH. pi can't write here.
+rm -f "$state/bin/node" "$state/bin/claude" "$state/bin/codex"
+ln -s "$node" "$state/bin/node"
+if [ -n "$claude" ]; then ln -s "$claude" "$state/bin/claude"; fi
+if [ -n "$codex" ]; then ln -s "$codex" "$state/bin/codex"; fi
+
+# First run: your git name and email, and Codex settings. Codex normally starts a sandbox of its own, which
+# macOS refuses inside another one. This config is only used in here, where policy.sb already applies.
+if [ ! -e "$state/home/.gitconfig" ]; then
+  name=$(git config --global user.name 2>/dev/null || true)
+  email=$(git config --global user.email 2>/dev/null || true)
+  : >"$state/home/.gitconfig"
+  if [ -n "$name" ]; then git config --file "$state/home/.gitconfig" user.name "$name"; fi
+  if [ -n "$email" ]; then git config --file "$state/home/.gitconfig" user.email "$email"; fi
+fi
+if [ ! -e "$state/home/.codex/config.toml" ]; then
+  mkdir -p "$state/home/.codex"
+  cat >"$state/home/.codex/config.toml" <<'TOML'
+sandbox_mode = "danger-full-access"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+TOML
+fi
+
+# A clean environment: your shell's may hold tokens for other services.
+env=(
+  "HOME=$state/home" "TMPDIR=$state/tmp" "CLAUDE_CODE_TMPDIR=$state/tmp"
+  "PATH=$state/bin:$(dirname "$node"):/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+)
+for name in USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ NO_COLOR TERM TERM_PROGRAM TERM_PROGRAM_VERSION COLORTERM COLUMNS LINES \
+  ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY \
+  LLAMA_BASE_URL LLAMA_API_KEY OLLAMA_HOST PI_OFFLINE ${PI_SANDBOX_ENV:-}; do
+  if [ -n "${!name+x}" ]; then env+=("$name=${!name}"); fi
+done
+
+tty=$(tty 2>/dev/null) || tty=/dev/null
+
+if [ "${1:-}" = --sandbox-exec ]; then
+  shift
+  [ $# -gt 0 ] || die "--sandbox-exec needs a command."
+else
+  [ -f "$cli" ] || die "pi is not built. Run in $pi_dir: npm ci --ignore-scripts && npm run build"
+  set -- "$state/bin/node" "$cli" "$@"
+fi
+
+exec /usr/bin/env -i "${env[@]}" /usr/bin/sandbox-exec -f "$self_dir/policy.sb" \
+  -D "HOME=$real_home" -D "WORKSPACE=$workspace" -D "TTY=$tty" \
+  -D "PI_HOME=$state/home" -D "PI_TMP=$state/tmp" -D "PI_BIN=$state/bin" -D "PI_DIR=$pi_dir" \
+  -D "NODE_ROOT=$node_root" -D "CLAUDE_ROOT=$claude_root" -D "CODEX_ROOT=$codex_root" \
+  "$@"
