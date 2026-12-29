@@ -179,7 +179,7 @@ chmod +x apps/roam-mac/scripts/source-daemons.sh
 npm ci --ignore-scripts && npm run hydrate:model-data
 cd apps/roam-mac
 scripts/source-daemons.sh ../../packages/env     # builds its helper instead of downloading it
-(cd ../.. && npm run pieces:roam:local -- --out /tmp/pi-roam-pieces)
+(cd ../.. && npm run pieces:roam:local -- --out /tmp/pi-roam-pieces --host-only)
 scripts/payload.sh /tmp/pi-roam-pieces
 scripts/build-app.sh
 PI_LOCAL_DAEMONS=1 scripts/sign-app.sh "build/Pi Roam Dev.app"

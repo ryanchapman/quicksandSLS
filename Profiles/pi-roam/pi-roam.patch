@@ -515,3 +515,69 @@
  	 */
  	readonly modelCatalogOrigin: string | null;
  	/**
+--- a/apps/roam/scripts/install-pieces.ts
++++ b/apps/roam/scripts/install-pieces.ts
+@@ -23,10 +23,12 @@
+ import { realOf, within } from "./release-local.ts";
+ import { type TarEntry, writeTarGz } from "./tar-gz.ts";
+ 
+-const USAGE = `Usage: npm run pieces:roam:local -- --out <dir> [--force]
++const USAGE = `Usage: npm run pieces:roam:local -- --out <dir> [--force] [--host-only]
+ 
+   --out <dir>   Where the channel goes, outside the repository: manifest.json and files/
+-  --force       Replace the manifest.json and files/ a previous run left in <dir>`;
++  --force       Replace the manifest.json and files/ a previous run left in <dir>
++  --host-only   Node and esbuild for this computer's system only: enough for the Mac app's payload, and downloads
++                nothing for the others (no PatchELF, no Debian packages)`;
+ 
+ /** Platforms the sh installer serves: only these have esbuild links in the shared Pi Roam piece. */
+ export const POSIX_NODE_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
+@@ -183,7 +185,9 @@
+ 	// installs @esbuild/win32-<arch>/esbuild.exe directly; no Windows package or link goes in the shared piece.
+ 	entries.push({ kind: "folder", path: "node_modules/@esbuild" });
+ 	for (const platform of POSIX_NODE_PLATFORMS) {
+-		const folder = esbuild.get(platform)!;
++		const folder = esbuild.get(platform);
++		// Made for the host only (`--host-only`): the others' links are left out.
++		if (folder === undefined) continue;
+ 		const at = `node_modules/@esbuild/${platform}`;
+ 		entries.push(
+ 			{ kind: "folder", path: at },
+@@ -423,7 +427,7 @@
+ 	pins: NodePins,
+ 	platform: NodePlatform,
+ 	esbuild: { readonly version: string; readonly binary: string },
+-	tools: Awaited<ReturnType<typeof linuxTools>>,
++	tools: Awaited<ReturnType<typeof linuxTools>> | undefined,
+ 	work: string,
+ 	files: string,
+ ): Promise<Piece> {
+@@ -445,6 +449,7 @@
+ 	];
+ 	const base = `node-${pins.version}-esbuild-${esbuild.version}-${platform}`;
+ 	if (platform === "linux-x64" || platform === "linux-arm64") {
++		if (tools === undefined) throw new Error(`install-pieces: ${platform}'s piece needs the Linux tools`);
+ 		const pin = LIBATOMIC[platform];
+ 		const library = await debFile(
+ 			folder,
+@@ -589,6 +594,7 @@
+ 		options: {
+ 			out: { type: "string" },
+ 			force: { type: "boolean", default: false },
++			"host-only": { type: "boolean", default: false },
+ 			help: { type: "boolean", default: false },
+ 		},
+ 	});
+@@ -623,9 +629,10 @@
+ 	const work = await mkdtemp(join(tmpdir(), "pi-roam-pieces-"));
+ 	try {
+ 		const packages = new Map<NodePlatform, string>();
+-		const tools = await linuxTools(work);
++		const wanted: readonly NodePlatform[] = values["host-only"] ? [platform] : NODE_PLATFORMS;
++		const tools = wanted.some((at) => at.startsWith("linux-")) ? await linuxTools(work) : undefined;
+ 		const nodePieces: Record<string, Piece> = {};
+-		for (const at of NODE_PLATFORMS) {
++		for (const at of wanted) {
+ 			const { folder, binary } = await esbuildPackage(at, esbuildVersion, lock.packages, work);
+ 			packages.set(at, folder);
+ 			nodePieces[at] = await nodePiece(node, at, { version: esbuildVersion, binary }, tools, work, files);
