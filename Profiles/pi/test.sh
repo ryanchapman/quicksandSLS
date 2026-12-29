@@ -1,6 +1,7 @@
 #!/bin/bash
 # Checks policy.sb on macOS, through pi-sandboxed, with a throwaway home and project. Changes nothing of yours.
 #
+#   ./build.sh                     first: the launcher needs a QuicksandSLS with --firewall-port
 #   Profiles/pi/test.sh            needs Node.js; also runs pi, claude and codex --version if installed
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
@@ -29,6 +30,20 @@ g() { git -c user.name=t -c user.email=t@example.invalid -c protocol.file.allow=
   cd "$W" && g init -q && echo hi >file && g add . && g commit -qm one && g submodule --quiet add "$H/src/other" sub && g commit -qm sub
   mkdir -p .claude .vscode && echo '{}' >.claude/settings.json && echo '{}' >.vscode/tasks.json && echo '{}' >.mcp.json
 ) || { echo "could not set up the test project"; exit 2; }
+
+# A firewall of its own, with rules instead of questions. Your rules and firewall agent stay as they are.
+export QUICKSANDSLS_APP=${QUICKSANDSLS_APP:-$here/../../build/QuicksandSLS.app} QUICKSANDSLS_FIREWALL_DIR=$root/firewall
+quicksand=$QUICKSANDSLS_APP/Contents/MacOS/QuicksandSLS
+grep -qa -- --firewall-port "$quicksand" 2>/dev/null || { echo "run ./build.sh first"; exit 2; }
+port=$("$quicksand" --firewall-port pi "$here/pi-sandboxed") || { echo "could not register pi with the firewall"; exit 2; }
+"$node" -e '
+  const fs = require("fs"), f = process.argv[1], c = JSON.parse(fs.readFileSync(f));
+  const rule = (host, port) => ({ id: crypto.randomUUID().toUpperCase(), host, port, action: "allow", added: "2026-01-01T00:00:00Z" });
+  c.apps[0].mode = "block";
+  c.apps[0].rules = [rule("registry.npmjs.org", 443), rule("127.0.0.1", 48731), rule("api.openai.com", 443),
+    rule("localhost", 11434), rule("127.0.0.1", 11434)];
+  fs.writeFileSync(f, JSON.stringify(c));' "$QUICKSANDSLS_FIREWALL_DIR/firewall.json"
+"$quicksand" --firewall >"$root/firewall.log" 2>&1 & pids+=($!)
 
 pass=0; fail=0; out=
 box() { # run a shell command in the sandbox
@@ -101,20 +116,41 @@ deny "change .mcp.json" 'echo x >.mcp.json'
 deny "create .envrc" 'echo x >.envrc'
 
 echo "== Network"
-allow "HTTPS" 'curl -sS -m 20 -o /dev/null https://registry.npmjs.org/'
-allow "HTTPS from Node" 'node -e "fetch(\"https://registry.npmjs.org/\").then(()=>0,(e)=>{console.error(e);process.exit(1)})"'
-deny "plain HTTP" 'curl -sS -m 10 -o /dev/null http://example.com/'
-deny "SSH port" 'nc -z -w 5 github.com 22'
+serve() { "$node" -e 'require("http").createServer((q,r)=>r.end("hi")).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
+serve 48731; serve 48732
+sleep 1
+allow "an allowed site" 'curl -sSf -m 30 -o /dev/null https://registry.npmjs.org/'
+# Node's own fetch follows the proxy settings from Node 22.21 and 24 on. In others it can't connect, but pi's HTTP client,
+# which reads the settings itself, can; proxied.js connects the same way.
+if "$node" --help | grep -q -- --use-env-proxy; then
+  allow "an allowed site from Node's fetch" 'node -e "fetch(\"https://registry.npmjs.org/\").then((r)=>process.exit(r.ok?0:1),(e)=>{console.error(e);process.exit(1)})"'
+else echo "skip  fetch in Node $("$node" --version) ignores proxy settings, so scripts that use it can't connect (needs 22.21 or 24)"; fi
+cat >"$W/proxied.js" <<'T'
+const u = new URL(process.argv[2]), p = new URL(process.env.HTTPS_PROXY), port = u.port || 443;
+const fail = (e) => { console.error(e); process.exit(1); };
+const get = (options) => require(u.protocol.slice(0, -1)).get(u, options, (r) => { console.log(r.statusCode); process.exit(r.statusCode < 400 ? 0 : 1); }).on("error", fail);
+require("http").request({ host: p.hostname, port: p.port, method: "CONNECT", path: `${u.hostname}:${port}` })
+  .on("connect", (r, socket) => r.statusCode === 200 ? get({ createConnection: () =>
+    u.protocol === "https:" ? require("tls").connect({ socket, servername: u.hostname }) : socket }) : fail(`proxy: ${r.statusCode}`))
+  .on("error", fail).end();
+T
+allow "an allowed site from Node, through the firewall" 'node proxied.js https://registry.npmjs.org/'
+deny "a site without a rule from Node, through the firewall" 'node proxied.js https://example.com/'
+deny "a site without a rule" 'curl -sSf -m 30 -o /dev/null https://example.com/'
+deny "a site without a rule, plain HTTP" 'curl -sSf -m 30 -o /dev/null http://example.com/'
+deny "an allowed site, going around the firewall" 'curl -sSf -m 10 --noproxy "*" --resolve registry.npmjs.org:443:104.16.0.35 -o /dev/null https://registry.npmjs.org/'
+deny "a direct connection to an address" 'nc -z -w 5 1.1.1.1 443'
+deny "a DNS lookup" 'node -e "require(\"dns\").lookup(\"example.com\",(e)=>process.exit(e?1:0))"'
+deny "a DNS query over UDP" 'dig +time=2 +tries=1 @1.1.1.1 example.com | grep -q "status: NOERROR"'
+allow "an allowed local server, through the firewall" 'curl -sSf -m 10 http://127.0.0.1:48731/'
+deny "the same local server directly" 'nc -z -w 5 127.0.0.1 48731'
+deny "a local server without a rule" 'curl -sSf -m 10 http://127.0.0.1:48732/'
 deny "listen on a port" 'node -e "require(\"net\").createServer().on(\"error\",()=>process.exit(1)).listen(0,\"127.0.0.1\",()=>process.exit(0))"'
-serve() { "$node" -e 'require("net").createServer((s)=>s.on("error",()=>{}).end("hi")).on("error",()=>process.exit(1)).listen(process.argv[1],"127.0.0.1")' "$1" & pids+=($!); }
-serve 9931; serve 48731
 serve_unix() { "$node" -e 'require("net").createServer((s)=>s.on("error",()=>{}).end("hi")).listen(process.argv[1])' "$1" & pids+=($!); }
 serve_unix "$root/s"
 sleep 1
-# The denials below mean something only if these answer outside the sandbox.
-if out=$(nc -z -w 5 127.0.0.1 48731 2>&1 && nc -U -w 5 "$root/s" 2>&1 </dev/null); then result ok "the test servers answer outside the sandbox"; else result no "the test servers answer outside the sandbox"; fi
-allow "a local model server (port 9931)" 'nc -z -w 5 127.0.0.1 9931'
-deny "another server on this Mac (port 48731)" 'nc -z -w 5 127.0.0.1 48731'
+# The denials here mean something only if these answer outside the sandbox.
+if out=$(curl -sSf --noproxy "*" http://127.0.0.1:48731/ 2>&1 && curl -sSf --noproxy "*" http://127.0.0.1:48732/ 2>&1 && nc -U -w 5 "$root/s" 2>&1 </dev/null); then result ok "the test servers answer outside the sandbox"; else result no "the test servers answer outside the sandbox"; fi
 deny "a unix socket outside" "node -e 'require(\"net\").connect(\"$root/s\").on(\"error\",()=>process.exit(1)).on(\"connect\",()=>process.exit(0))'"
 allow "a unix socket in the private temp folder" 'node -e "const n=require(\"net\"),p=process.env.TMPDIR+\"/s\";n.createServer().on(\"error\",(e)=>{console.error(e);process.exit(1)}).listen(p,()=>n.connect(p).on(\"error\",(e)=>{console.error(e);process.exit(1)}).on(\"connect\",()=>process.exit(0)))"; r=$?; rm -f "$TMPDIR/s"; exit $r'
 
@@ -171,6 +207,9 @@ refuse "~/Library" "$H/Library"
 refuse "pi's checkout" "$H/src/pi"
 refuse "its own state" "$S/home"
 
+if out=$(cd "$W" && env HOME="$H" PATH="$(dirname "$node"):/usr/bin:/bin" QUICKSANDSLS_FIREWALL_DIR="$root/no-agent" "$here/pi-sandboxed" --sandbox-exec true 2>&1); then
+  result no "should refuse: to start without the firewall"; else result ok "refuses: to start without the firewall"; fi
+
 echo "== Installed programs (real home and paths, throwaway project and private home)"
 real() { out=$(cd "$W2" && PATH=$real_path PI_SANDBOX_STATE="$root/state2" "$here/pi-sandboxed" "$@" 2>&1 </dev/null); }
 W2=$root/project2; mkdir -p "$W2"
@@ -196,11 +235,17 @@ if PATH=$real_path command -v codex >/dev/null; then
   case $out in *"Code Mode is unavailable"*) result no "codex finds its helper programs" ;; *"401 Unauthorized"*) result ok "codex exec -, not signed in: $(echo "$out" | head -1)" ;; *) result no "codex exec should end in a 401" ;; esac
 fi
 if curl -sS -m 3 -o /dev/null http://localhost:11434/api/tags 2>/dev/null; then
-  if real --sandbox-exec curl -sS -m 5 -o /dev/null -w '%{http_code}' http://localhost:11434/api/tags; then result ok "Ollama answers: HTTP $out"; else result no "Ollama answers"; fi
+  cp "$W/proxied.js" "$W2/"
+  if real --sandbox-exec curl -sSf -m 5 -o /dev/null -w '%{http_code}' http://localhost:11434/api/tags; then result ok "Ollama answers curl: HTTP $out"; else result no "Ollama answers curl"; fi
+  if real --sandbox-exec node proxied.js http://localhost:11434/api/tags; then result ok "Ollama answers Node: HTTP $out"; else result no "Ollama answers Node"; fi
 else echo "skip  Ollama is not running"; fi
 if [ -f "$real_pi/packages/coding-agent/dist/bundle/cli.js" ]; then
   if real --version; then result ok "pi --version: $out"; else result no "pi --version"; fi
 else echo "skip  pi is not built in $real_pi"; fi
+
+sleep 3
+echo "== What the throwaway firewall was asked for"
+"$node" -e 'for (const e of Object.values(JSON.parse(require("fs").readFileSync(process.argv[1]))).flat()) console.log(`      ${e.outcome.padEnd(8)}${e.host}:${e.port} x${e.count}`)' "$QUICKSANDSLS_FIREWALL_DIR/firewall-activity.json"
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" = 0 ]

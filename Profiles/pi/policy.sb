@@ -9,15 +9,16 @@
 ;;             temp folder.
 ;;    Reads    nothing in the home folder except the project, the private
 ;;             home, and the programs pi needs (pi, Node, claude, codex).
-;;    Network  HTTPS out, and local model servers on this Mac. Nothing in.
+;;    Network  only through QuicksandSLS's firewall, which asks you about
+;;             each new site. Nothing in.
 ;;    Services only the macOS services in the list below.
 ;;
 ;;  Everything pi starts (`claude -p`, `codex exec -`, git, scripts) inherits
 ;;  this policy and can't leave it.
 ;;
-;;  WHAT IT CAN'T STOP: Seatbelt can't filter by host name. A command pi runs
-;;  can send what it can read (the project and the sign-ins in the private
-;;  home) to any HTTPS server.
+;;  WHAT IT CAN'T STOP: a site you allow can receive anything pi can read (the
+;;  project and the sign-ins in the private home). The firewall sees the site's
+;;  name, not what is sent.
 ;;
 ;;  Parameters, all supplied by pi-sandboxed, all resolved paths:
 ;;    HOME        your real home folder
@@ -28,6 +29,7 @@
 ;;    PI_DIR      pi's source checkout and build
 ;;    NODE_ROOT   Node's install folder
 ;;    CLAUDE_ROOT, CODEX_ROOT   their install folders (PI_DIR if missing)
+;;    FIREWALL_PORT  pi's own port of the firewall proxy on 127.0.0.1
 ;;    TTY         the terminal pi runs in (/dev/null if none)
 ;; ------------------------------------------------------------------
 (version 1)
@@ -282,23 +284,20 @@
 ;; ══════════════════════════════════════════════════════════════════
 ;; NETWORK
 ;; ══════════════════════════════════════════════════════════════════
-;; Out: HTTPS to any host (model providers, npm, GitHub), DNS, and local
-;; model servers. Everything else is refused: plain HTTP, SSH, databases,
-;; other servers on this Mac, and unix sockets such as Docker's, tmux's and
-;; the SSH agent's, which would all give a way out of the sandbox.
+;; Out: only pi's own port of QuicksandSLS's firewall proxy, as in the app
+;; copies (FirewallRules.sandboxRules). The proxy checks each host against
+;; pi's rules in QuicksandSLS and asks you about new ones, local model servers
+;; included. A program that ignores the proxy settings can't connect at all.
+;; No DNS lookups either, which could carry data out: the proxy resolves names.
+;; Unix sockets such as Docker's, tmux's and the SSH agent's are refused; they
+;; would all give a way out of the sandbox.
 ;;
 ;; In: nothing. Seatbelt can't limit a listener to this Mac (`localhost`
 ;; matches 0.0.0.0 too), so test servers can't run in here, and sign-ins
 ;; that wait for a browser need the paste-a-code or device-code way.
 (deny network*)
 (allow network-outbound
-  (literal "/private/var/run/mDNSResponder")
-  (remote tcp "*:443")
-  (remote tcp "localhost:11434")   ; Ollama
-  (remote tcp "localhost:1234")    ; LM Studio
-  (remote tcp "localhost:8080")    ; llama.cpp, MLX
-  (remote tcp "localhost:8000")    ; vLLM
-  (remote tcp "localhost:9931"))   ; pi's own llama.cpp default
+  (remote ip (string-append "localhost:" (param "FIREWALL_PORT"))))
 
 ;; Sockets between pi's own programs, in its private folders.
 (allow network*
@@ -306,9 +305,9 @@
   (subpath (param "PI_TMP")))
 
 ;; To let pi run test servers, uncomment. Other computers on your network may
-;; then reach them, and pi can reach every server on this Mac.
-;; (allow network-bind network-inbound (local tcp "*:*"))
-;; (allow network-outbound (remote tcp "localhost:*"))
+;; then reach them, and pi can reach every server on this Mac unasked.
+;; (allow network-bind network-inbound (local ip "*:*"))
+;; (allow network-outbound (remote ip "localhost:*"))
 
 ;; ══════════════════════════════════════════════════════════════════
 ;; SERVICES AND OTHER PROCESSES
@@ -320,11 +319,6 @@
 (allow mach-lookup
   ;; User names (`id`, Node's os.userInfo)
   (global-name "com.apple.system.opendirectoryd.libinfo")
-  ;; Network settings and DNS. The programs tested also work without these;
-  ;; kept for VPN and proxy setups.
-  (global-name "com.apple.SystemConfiguration.configd")
-  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
-  (global-name "com.apple.dnssd.service")
   ;; Checking HTTPS certificates. Codex trusts no server without
   ;; SecurityServer. trustd is kept for programs that use Apple's TLS.
   (global-name "com.apple.trustd")
