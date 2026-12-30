@@ -408,14 +408,37 @@ enum AppBuilder {
 
     // MARK: - Changing an existing copy
 
-    /// Rewrites an existing copy's settings in place (policy, parameters,
-    /// launch arguments, firewall) and re-signs it. The copy must not be
-    /// running. Uses the profile's current policy if it came from one.
+    /// Changes an existing copy's settings (policy, parameters, launch
+    /// arguments, firewall) and re-signs it. The copy must not be running.
+    /// The work happens on a duplicate, which replaces the copy only once it's
+    /// signed: a step that fails, or opening the app meanwhile, leaves the copy
+    /// as it was.
     static func reconfigure(copy: URL, recipe: BuildRecipe, log: Log) throws {
         let fm = FileManager.default
+        let copy = copy.standardizedFileURL
+        let name = copy.deletingPathExtension().lastPathComponent
+        if Updater.isRunning(copy) { throw BuildError("Quit \(name) first.") }
+        // In QuicksandSLS's cache folder, where no copy can change it
+        // (protectionRules), unlike the temporary folder.
+        let work = Updater.cacheDir.appendingPathComponent(Updater.slug(for: copy))
+            .appendingPathComponent("settings")
+        try? fm.removeItem(at: work)
+        try fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        let staged = work.appendingPathComponent(copy.lastPathComponent)
+        try fm.copyItem(at: copy, to: staged)
+        try rewriteSettings(of: staged, recipe: recipe, log: log)
         if Updater.isRunning(copy) {
-            throw BuildError("Quit \(copy.deletingPathExtension().lastPathComponent) first.")
+            throw BuildError("\(name) was opened meanwhile, so nothing was changed. Quit it and apply the settings again.")
         }
+        _ = try fm.replaceItemAt(copy, withItemAt: staged)
+        log("Done. The changes apply the next time you open \(name).")
+    }
+
+    /// The changes themselves, made in `copy`. Uses the profile's current
+    /// policy if the copy came from one.
+    private static func rewriteSettings(of copy: URL, recipe: BuildRecipe, log: Log) throws {
+        let fm = FileManager.default
         let info = try inspect(app: copy)
         guard info.alreadyWrapped else { throw BuildError("\(copy.lastPathComponent) isn't a sandboxed copy") }
         let resources = copy.appendingPathComponent("Contents/Resources")
@@ -454,7 +477,6 @@ enum AppBuilder {
         try recipe.write(to: resources)
         for setting in recipe.appSettings { try setting.apply(log: log) }
         try sign(copy, helperApps: helperApps, keepSignature: nestedOriginal(in: copy) != nil, log: log)
-        log("Done. The changes apply the next time you open \(copy.deletingPathExtension().lastPathComponent).")
     }
 
     // MARK: - Chromium helper sandboxes

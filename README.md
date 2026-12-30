@@ -512,8 +512,9 @@ The window's sidebar lists every sandboxed copy QuicksandSLS can find: those in
 Pick one to see its status, firewall and settings.
 
 - **Settings** (firewall on/off, DNS blocking, automatic updates, policy parameters,
-  launch arguments) are applied by **Apply Changes**. That rewrites the copy's policy
-  and launcher files in place and re-signs it, so the copy must not be running
+  launch arguments) are applied by **Apply Changes**. That rewrites the policy
+  and launcher files in a duplicate, re-signs it, and only then replaces the copy, so a change that
+  fails leaves the copy as it was. The copy must not be running
   (`AppBuilder.reconfigure`). Copies from a built-in profile get that profile's current
   policy at the same time.
 - Copies built before build recipes existed can't be changed. Rebuild them once.
