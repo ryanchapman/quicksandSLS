@@ -428,6 +428,10 @@ enum AppBuilder {
         let staged = work.appendingPathComponent(copy.lastPathComponent)
         try fm.copyItem(at: copy, to: staged)
         try rewriteSettings(of: staged, recipe: recipe, log: log)
+        // sign() only warns about this; here a working copy would be lost.
+        guard try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged.path]).status == 0 else {
+            throw BuildError("The changed copy's signature isn't valid, so nothing was changed.")
+        }
         if Updater.isRunning(copy) {
             throw BuildError("\(name) was opened meanwhile, so nothing was changed. Quit it and apply the settings again.")
         }
