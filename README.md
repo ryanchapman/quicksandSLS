@@ -68,7 +68,7 @@ A profile is a folder in `Profiles/`, which `build.sh` copies into the app:
 ```
 Profiles/<id>/
   profile.json   name, description, bundleIDs, policy, params, launchArgs,
-                 chromiumHelpers, and optionally keychain and env
+                 chromiumHelpers, and optionally keychain, env and blockedHosts
   policy.sb      the policy
 ```
 
@@ -200,7 +200,20 @@ quit, so the copy would connect to one that the unsandboxed app left running.
   `sandbox_mode = "danger-full-access"` in `~/.pi-roam/codex/config.toml`. This policy still applies.
 - **Links and clipboard:** only the app itself can open links and use the clipboard, not the
   commands its agents run.
-- **Network:** the firewall asks about each new host, local model servers included.
+- **Network:** the firewall asks about each new host, local model servers included. Without the
+  firewall, Pi Roam has no network at all.
+- **Blocked from the start:** `pi.dev`, `earendil.com` and `rdtun.com`, with all their subdomains.
+  They belong to Pi Roam's authors: version checks, model lists, bug report and session uploads, app
+  updates, and Radius (remote access, sign-in and models). The firewall refuses them without asking,
+  also in a stock build. If you want Radius, change the `*.pi.dev` rule to Allow on the copy's page.
+  Rebuilding won't undo that.
+
+**A stock build** can't reach those hosts from the app, its server or the commands it runs. But its
+window goes around the firewall, and no policy can change that and keep the window working: macOS
+loads it outside the sandbox. Pi Roam's page only talks to its own server, but a widget that an agent writes can reach any
+https site from there. Only the patched build closes this. In a stock build, requests to model
+providers such as OpenRouter also still name Pi Roam, because a firewall can't change what is sent
+to a host you allow.
 
 What it doesn't stop: a host you allow can receive anything the app can read, which includes the
 sign-ins saved in Pi Roam. A command an agent runs can listen on your network, because Seatbelt
@@ -557,6 +570,9 @@ one, to a proxy on 127.0.0.1, and the proxy checks host names.
   copy can write to. You can edit them on the copy's page in QuicksandSLS, and changes
   apply at once with no rebuild.
   - `*.example.com` covers the domain and all its subdomains.
+  - A profile can bring its own Deny rules (`blockedHosts` in `profile.json`), marked **Blocked by the
+    profile**. Building the copy or applying its settings adds each one once. If you change or delete
+    one, it stays that way.
   - An exact host beats a wildcard, a rule for a port beats one for any port, and on a
     tie Deny wins.
   - **Recent connections** shows what the proxy allowed or refused, with one-click

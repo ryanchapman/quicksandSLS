@@ -303,6 +303,11 @@
 ;; ══════════════════════════════════════════════════════════════════
 ;; LOCAL SOCKETS
 ;; ══════════════════════════════════════════════════════════════════
+;; No network without QuicksandSLS's firewall, whose rules come after these and
+;; allow only its own port. Only the firewall can block Pi Roam's own hosts
+;; (`blockedHosts` in profile.json), because Seatbelt can't match host names.
+(deny network-outbound (remote ip "*:*"))
+
 ;; Programs outside the sandbox that would run commands or sign in for whoever
 ;; connects: Docker, tmux, editors, the SSH agent. The firewall covers only
 ;; IP connections, so these are refused here.

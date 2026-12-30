@@ -222,6 +222,7 @@ enum AppBuilder {
                               firewall: recipe?.firewall, log: log)
 
         if let recipe {
+            try FirewallStore.addBlockedHosts(for: recipe, log: log)
             try recipe.write(to: resources)
             for setting in recipe.appSettings { try setting.apply(log: log) }
         }
@@ -449,6 +450,7 @@ enum AppBuilder {
                               userPolicy: userPolicy, params: recipe.params, launchArgs: recipe.launchArgs,
                               helperExecutables: helperExecutables, env: recipe.env ?? [:],
                               firewall: recipe.firewall, log: log)
+        try FirewallStore.addBlockedHosts(for: recipe, log: log)
         try recipe.write(to: resources)
         for setting in recipe.appSettings { try setting.apply(log: log) }
         try sign(copy, helperApps: helperApps, keepSignature: nestedOriginal(in: copy) != nil, log: log)
