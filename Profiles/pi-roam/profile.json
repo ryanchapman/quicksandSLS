@@ -1,0 +1,24 @@
+{
+  "name": "Pi Roam",
+  "description": "For Pi Roam, best built from the stripped source (see README): in a stock build, the window can go around the firewall. Writes only to its own folders and your source tree, except files there that run code outside the sandbox (git hooks and config, .claude, .vscode and similar) and the pi and QuicksandSLS sources. Can't read other agents' homes, Documents, Desktop, Downloads and other personal folders, browser data, SSH keys, cloud and GitHub credentials, keychains or password managers. Claude Code and Codex get private homes in ~/.pi-roam. Blocks the hosts of Pi Roam's authors (updates, model lists, remote access). Has no network without the firewall.",
+  "bundleIDs": [
+    "com.earendil.pi-roam",
+    "com.earendil.pi-roam.dev"
+  ],
+  "policy": "policy.sb",
+  "params": {
+    "SRC_ROOT": "~/src"
+  },
+  "launchArgs": [],
+  "chromiumHelpers": false,
+  "blockedHosts": [
+    "*.pi.dev",
+    "*.earendil.com",
+    "*.rdtun.com"
+  ],
+  "env": {
+    "CLAUDE_CONFIG_DIR": "~/.pi-roam/claude",
+    "CODEX_HOME": "~/.pi-roam/codex",
+    "npm_config_cache": "~/.pi-roam/npm"
+  }
+}

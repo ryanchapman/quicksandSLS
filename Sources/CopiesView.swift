@@ -9,10 +9,13 @@ struct RootView: View {
     enum Selection: Hashable {
         case new
         case copy(URL)
+        /// A terminal program with its own launcher, by its firewall.json ID.
+        case terminal(String)
     }
 
     @StateObject private var model = Model()
     @StateObject private var copies = CopiesModel()
+    @ObservedObject private var firewall = FirewallModel.shared
     @State private var selection: Selection? = .new
 
     var body: some View {
@@ -35,6 +38,15 @@ struct RootView: View {
                         }
                     }
                 }
+                // Added by `QuicksandSLS --firewall-port` (Profiles/pi).
+                let programs = firewall.config.apps.filter { !$0.path.hasSuffix(".app") }
+                if !programs.isEmpty {
+                    Section("Terminal Programs") {
+                        ForEach(programs) { app in
+                            Label(app.name, systemImage: "terminal").tag(Selection.terminal(app.id))
+                        }
+                    }
+                }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 220)
             .toolbar {
@@ -45,6 +57,8 @@ struct RootView: View {
             switch selection {
             case .copy(let url)?:
                 CopyDetailView(copy: url).id(url)
+            case .terminal(let id)?:
+                TerminalProgramView(id: id).id(id)
             default:
                 ContentView(model: model)
             }
@@ -532,6 +546,35 @@ struct CopyDetailView: View {
             }
             .padding(6)
         } label: { Text("Settings").font(.headline) }
+    }
+}
+
+// MARK: - One terminal program
+
+/// A terminal program's firewall. It has no bundle, so there's nothing to
+/// build or rebuild: its launcher and policy are in Profiles/<id>.
+struct TerminalProgramView: View {
+    let id: String
+    @ObservedObject private var firewall = FirewallModel.shared
+
+    var body: some View {
+        ScrollView {
+            if let app = firewall.app(id) {
+                let link = FirewallLink(id: app.id, port: app.port, blockDNS: true)
+                VStack(alignment: .leading, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(app.name).font(.title2.weight(.semibold))
+                        Text(app.path.replacingOccurrences(of: NSHomeDirectory(), with: "~"))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                    FirewallSection(link: link, copy: URL(fileURLWithPath: app.path),
+                                    installedRules: FirewallRules.sandboxRules(link)
+                                        .trimmingCharacters(in: .whitespacesAndNewlines))
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
     }
 }
 

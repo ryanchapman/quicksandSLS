@@ -1,0 +1,175 @@
+#!/bin/bash
+# Runs pi inside policy.sb (this folder). Use it in place of `pi`:
+#
+#   cd ~/src/project && pi-sandboxed [pi arguments]
+#   pi-sandboxed --sandbox-exec claude        run another program in the same sandbox
+#
+# The folder you start it in is the only one pi can change. It connects only through QuicksandSLS's firewall,
+# which asks you about new sites. Its rules are in QuicksandSLS, under Terminal Programs.
+#
+#   PI_SRC            pi's checkout (default ~/src/pi), already built
+#   PI_SANDBOX_STATE  private home, temp folder and links (default ~/.pi-sandbox)
+#   QUICKSANDSLS_APP  QuicksandSLS.app, if it isn't found by itself
+#   PI_SANDBOX_ENV    names of extra environment variables to pass in, separated by spaces
+set -euo pipefail
+
+die() { echo "pi-sandboxed: $*" >&2; exit 1; }
+
+# The real path of a file or folder, following links.
+resolve() {
+  local p=$1 link
+  while [ -L "$p" ]; do
+    link=$(readlink "$p")
+    case $link in /*) p=$link ;; *) p=$(dirname "$p")/$link ;; esac
+  done
+  if [ -d "$p" ]; then (cd "$p" && pwd -P); else echo "$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"; fi
+}
+inside() { case "$1/" in "$2"/*) return 0 ;; esac; return 1; }
+overlaps() { inside "$1" "$2" || inside "$2" "$1"; }
+
+[ "$(uname)" = Darwin ] || die "needs macOS (sandbox-exec)."
+self=$(resolve "${BASH_SOURCE[0]}")
+self_dir=$(dirname "$self")
+real_home=$(resolve "$HOME")
+workspace=$(pwd -P)
+pi_dir=$(resolve "${PI_SRC:-$HOME/src/pi}")
+cli=$pi_dir/packages/coding-agent/dist/bundle/cli.js
+
+state=${PI_SANDBOX_STATE:-$HOME/.pi-sandbox}
+(umask 077; mkdir -p "$state/home" "$state/tmp" "$state/bin")
+state=$(resolve "$state")
+
+# The folder to open for a program: its npm prefix, or else the folder it is in.
+root_of() {
+  local dir
+  case $1 in
+    */lib/node_modules/*) dir=${1%%/lib/node_modules/*} ;;
+    *) dir=$(dirname "$1") ;;
+  esac
+  if inside "$real_home" "$dir"; then die "$1 would open all of $dir to pi. Install it in a folder of its own."; fi
+  echo "$dir"
+}
+# Version managers (asdf, mise) put a small script on PATH that needs your real home. Ask for the real file.
+find_program() {
+  local found
+  found=$(asdf which "$1" 2>/dev/null || mise which "$1" 2>/dev/null || command -v "$1" || true)
+  if [ -n "$found" ]; then resolve "$found"; fi
+}
+
+node=$(node -p process.execPath 2>/dev/null) || die "Node.js was not found."
+node=$(resolve "$node")
+node_root=$(dirname "$(dirname "$node")")
+if inside "$real_home" "$node_root"; then die "$node would open all of $node_root to pi. Install Node in a folder of its own."; fi
+claude=$(find_program claude)
+codex=$(find_program codex)
+claude_root=$pi_dir; codex_root=$pi_dir
+if [ -n "$claude" ]; then claude_root=$(root_of "$claude"); fi
+if [ -n "$codex" ]; then codex_root=$(root_of "$codex"); fi
+
+# The project must not contain, or be inside, anything the sandbox relies on.
+if inside "$real_home" "$workspace"; then die "start it in a project folder, not in $workspace."; fi
+if inside "$workspace" "$real_home"; then
+  case ${workspace#"$real_home"/} in .*|Library|Library/*) die "$workspace is not a project folder." ;; esac
+fi
+for dir in "$state" "$pi_dir" "$self_dir" "$node_root" "$claude_root" "$codex_root"; do
+  if overlaps "$workspace" "$dir"; then die "$workspace overlaps $dir, which pi must not be able to change."; fi
+done
+
+# Links to the real programs, first on PATH. pi can't write here.
+rm -f "$state/bin/node" "$state/bin/claude" "$state/bin/codex" "$state/bin/git"
+# git and codex look for their helper programs next to the path they are run by, so a link won't do.
+wrap() { printf '#!/bin/sh\nexec "%s" "$@"\n' "$2" >"$state/bin/$1"; chmod 755 "$state/bin/$1"; }
+ln -s "$node" "$state/bin/node"
+if [ -n "$claude" ]; then ln -s "$claude" "$state/bin/claude"; fi
+if [ -n "$codex" ]; then wrap codex "$codex"; fi
+
+# /usr/bin/git only looks up Xcode's git. In the sandbox it can't use its lookup cache, so every call would take
+# seconds and print an error. Look it up here instead.
+if [ "$(command -v git || true)" = /usr/bin/git ]; then
+  git=$(xcrun -f git 2>/dev/null || true)
+  if [ -n "$git" ]; then wrap git "$git"; fi
+fi
+
+# First run: your git name and email, and Codex settings. Codex normally starts a sandbox of its own, which
+# macOS refuses inside another one. This config is only used in here, where policy.sb already applies.
+if [ ! -e "$state/home/.gitconfig" ]; then
+  name=$(git config --global user.name 2>/dev/null || true)
+  email=$(git config --global user.email 2>/dev/null || true)
+  : >"$state/home/.gitconfig"
+  if [ -n "$name" ]; then git config --file "$state/home/.gitconfig" user.name "$name"; fi
+  if [ -n "$email" ]; then git config --file "$state/home/.gitconfig" user.email "$email"; fi
+fi
+if [ ! -e "$state/home/.codex/config.toml" ]; then
+  mkdir -p "$state/home/.codex"
+  cat >"$state/home/.codex/config.toml" <<'TOML'
+sandbox_mode = "danger-full-access"
+cli_auth_credentials_store = "file"
+check_for_update_on_startup = false
+
+[analytics]
+enabled = false
+TOML
+fi
+
+# The firewall. Older versions of QuicksandSLS would open their window instead of answering, so look first.
+# The first path is for when this folder is inside the app, the second for a build in this repository.
+quicksand=
+for app in "${QUICKSANDSLS_APP:-}" "$self_dir/../../../.." "$self_dir/../../build/QuicksandSLS.app" \
+  "$HOME/Library/Application Support/QuicksandSLS/QuicksandSLS.app" /Applications/QuicksandSLS.app; do
+  if [ -n "$app" ] && grep -qa -- --firewall-port "$app/Contents/MacOS/QuicksandSLS" 2>/dev/null; then
+    quicksand=$app/Contents/MacOS/QuicksandSLS
+    break
+  fi
+done
+[ -n "$quicksand" ] || die "no QuicksandSLS.app with firewall support for pi was found. Build it with ./build.sh, or set QUICKSANDSLS_APP."
+port=$("$quicksand" --firewall-port pi "$self") || die "QuicksandSLS's firewall did not start."
+case $port in ''|*[!0-9]*) die "QuicksandSLS gave no firewall port." ;; esac
+for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+  if nc -z 127.0.0.1 "$port" 2>/dev/null; then break; fi
+  [ "$try" -lt 20 ] || die "QuicksandSLS's firewall is not answering on port $port, so pi could not connect to anything."
+  sleep 0.5
+done
+proxy=http://127.0.0.1:$port
+socks=socks5h://127.0.0.1:$port
+
+# A clean environment: your shell's may hold tokens for other services.
+env=(
+  "HOME=$state/home" "TMPDIR=$state/tmp" "CLAUDE_CODE_TMPDIR=$state/tmp"
+  "PATH=$state/bin:$(dirname "$node"):/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"
+  "HTTP_PROXY=$proxy" "http_proxy=$proxy" "HTTPS_PROXY=$proxy" "https_proxy=$proxy"
+  "ALL_PROXY=$socks" "all_proxy=$socks" "NODE_USE_ENV_PROXY=1"
+)
+for name in USER LOGNAME SHELL LANG LC_ALL LC_CTYPE TZ NO_COLOR TERM TERM_PROGRAM TERM_PROGRAM_VERSION COLORTERM COLUMNS LINES \
+  ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN OPENAI_API_KEY CODEX_API_KEY OPENROUTER_API_KEY GEMINI_API_KEY \
+  LLAMA_BASE_URL LLAMA_API_KEY OLLAMA_HOST PI_OFFLINE ${PI_SANDBOX_ENV:-}; do
+  if [ -n "${!name+x}" ]; then env+=("$name=${!name}"); fi
+done
+
+tty=$(tty 2>/dev/null) || tty=/dev/null
+
+# The file that input or output is redirected to, if any. policy.sb says why.
+redirected() {
+  local file=
+  if [ -f "/dev/fd/$1" ]; then file=$(/usr/sbin/lsof -a -p $$ -d "$1" -Fn 2>/dev/null | sed -n 's/^n//p' || true); fi
+  echo "${file:-/dev/null}"
+}
+# Copies, because inside $(...) the output is a pipe.
+exec 7<&0 8>&1 9>&2
+stdin_file=$(redirected 7); stdout_file=$(redirected 8); stderr_file=$(redirected 9)
+exec 7<&- 8>&- 9>&-
+
+if [ "${1:-}" = --sandbox-exec ]; then
+  shift
+  [ $# -gt 0 ] || die "--sandbox-exec needs a command."
+else
+  [ -f "$cli" ] || die "pi is not built. Run in $pi_dir: npm ci --ignore-scripts && npm run build"
+  set -- "$state/bin/node" "$cli" "$@"
+fi
+
+exec /usr/bin/env -i "${env[@]}" /usr/bin/sandbox-exec -f "$self_dir/policy.sb" \
+  -D "HOME=$real_home" -D "WORKSPACE=$workspace" -D "TTY=$tty" -D "FIREWALL_PORT=$port" \
+  -D "STDIN_FILE=$stdin_file" -D "STDOUT_FILE=$stdout_file" -D "STDERR_FILE=$stderr_file" \
+  -D "PI_HOME=$state/home" -D "PI_TMP=$state/tmp" -D "PI_BIN=$state/bin" -D "PI_DIR=$pi_dir" \
+  -D "NODE_ROOT=$node_root" -D "CLAUDE_ROOT=$claude_root" -D "CODEX_ROOT=$codex_root" \
+  "$@"

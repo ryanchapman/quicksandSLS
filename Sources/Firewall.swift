@@ -88,6 +88,19 @@ struct FirewallApp: Codable, Identifiable, Hashable {
     var port: Int
     var mode: Mode = .ask
     var rules: [FirewallRule] = []
+    /// The profile's blocked hosts that were already added to `rules`, so a
+    /// rule you change or delete doesn't come back with the next build.
+    var addedBlockedHosts: [String]?
+
+    /// Adds a deny rule for each of the profile's blocked hosts that wasn't
+    /// added before. A rule you already have for the same host stays as it is.
+    mutating func addBlockedHosts(_ hosts: [String]) {
+        for host in hosts.map(FirewallRules.normalize) where addedBlockedHosts?.contains(host) != true {
+            addedBlockedHosts = (addedBlockedHosts ?? []) + [host]
+            if rules.contains(where: { FirewallRules.normalize($0.host) == host && $0.port == nil }) { continue }
+            rules.append(FirewallRule(host: host, port: nil, action: .deny, source: "Blocked by the profile"))
+        }
+    }
 
     func matchingRule(host: String, port: Int) -> FirewallRule? {
         let h = FirewallRules.normalize(host)
@@ -177,6 +190,21 @@ enum FirewallStore {
             result = app
         }
         return result
+    }
+
+    /// Puts the blocked hosts of the copy's profile into its rules. Every build
+    /// and settings change does this, and fails if it can't.
+    static func addBlockedHosts(for recipe: BuildRecipe, log: AppBuilder.Log) throws {
+        guard let link = recipe.firewall, let id = recipe.profileID,
+              let hosts = Profile.builtIn().first(where: { $0.id == id })?.spec.blockedHosts,
+              !hosts.isEmpty else { return }
+        try update { config in
+            guard let i = config.apps.firstIndex(where: { $0.id == link.id }) else {
+                throw BuildError("The copy has no entry in \(url.path), so its blocked hosts can't be added.")
+            }
+            config.apps[i].addBlockedHosts(hosts)
+        }
+        log("Firewall: the profile blocks \(hosts.joined(separator: ", ")) (unless you changed those rules)")
     }
 
     /// Whether something already listens on 127.0.0.1:port.

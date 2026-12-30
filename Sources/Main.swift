@@ -7,6 +7,9 @@ import Foundation
 /// and the firewall agent:
 ///   QuicksandSLS --firewall                  (run by local.quicksandsls.firewall)
 ///   QuicksandSLS --install-firewall-agent
+/// and, for terminal programs that bring their own launcher (Profiles/pi), to
+/// add them to the firewall, start its agent and print their proxy port:
+///   QuicksandSLS --firewall-port <name> <path of the launcher>
 /// and, to build a copy without the window (no firewall, no update agent):
 ///   QuicksandSLS --build <profile-id> <original.app> <output.app>
 /// and to print the policy a profile uses (your customized one, if any;
@@ -50,6 +53,27 @@ enum Main {
             exit(0)
         } catch {
             print("Error: \(error.localizedDescription)")
+            exit(1)
+        }
+    }
+
+    static func firewallPort(_ args: [String]) -> Never {
+        guard args.count == 2 else {
+            print("usage: QuicksandSLS --firewall-port <name> <path of the launcher>")
+            exit(64)
+        }
+        // Only the port goes to stdout; the launcher reads it.
+        let log: AppBuilder.Log = { FileHandle.standardError.write(Data("\($0)\n".utf8)) }
+        do {
+            let app = try FirewallStore.register(name: args[0], path: args[1])
+            // With a test folder, the test runs its own agent.
+            if FirewallStore.dir == Updater.supportDir {
+                try FirewallAgent.install(quicksandApp: Bundle.main.bundleURL, log: log)
+            }
+            print(app.port)
+            exit(0)
+        } catch {
+            log("Error: \(error.localizedDescription)")
             exit(1)
         }
     }
@@ -105,6 +129,7 @@ enum Main {
                                      launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
                                      update: nil, appSettings: profile.spec.appSettings ?? [])
             recipe.keepSignature = keep
+            recipe.env = profile.spec.env
             try AppBuilder.build(app: app, policy: profile.policyURL, params: profile.spec.params,
                                  launchArgs: launchArgs, chromiumHelpers: profile.spec.chromiumHelpers,
                                  keepSignature: keep, recipe: recipe, output: output,
@@ -128,6 +153,7 @@ enum Main {
                 exit(1)
             }
         }
+        if args.first == "--firewall-port" { firewallPort(Array(args.dropFirst())) }
         if args.first == "--show-policy" { showPolicy(Array(args.dropFirst())) }
         if args.first == "--build" { buildFromProfile(Array(args.dropFirst())) }
         if args.first == "--rebuild" { rebuildCopy(Array(args.dropFirst())) }

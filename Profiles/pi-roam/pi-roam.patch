@@ -1,0 +1,2801 @@
+diff --git a/apps/roam-mac/App/Info.plist b/apps/roam-mac/App/Info.plist
+--- a/apps/roam-mac/App/Info.plist
++++ b/apps/roam-mac/App/Info.plist
+@@ -1,29 +1,9 @@
+ <?xml version="1.0" encoding="UTF-8"?>
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <!-- The keys of the app's Info.plist the build cannot generate, merged with the generated ones (Config/App.xcconfig):
+-     Sparkle's, the URL scheme and the app's own. The feed and the key come from App.xcconfig's PI_FEED_URL and
+-     PI_SPARKLE_PUBLIC_KEY, empty unless the build is given them (scripts/build-app.sh); with no feed the app has no
+-     updater (Updater.swift). -->
++     the URL scheme and the app's own. This copy has no updater. -->
+ <plist version="1.0">
+ <dict>
+-	<!-- The channel's appcast and its EdDSA public key: the channel is fixed per build (ERNDL-1218). -->
+-	<key>SUFeedURL</key>
+-	<string>$(PI_FEED_URL)</string>
+-	<key>SUPublicEDKey</key>
+-	<string>$(PI_SPARKLE_PUBLIC_KEY)</string>
+-	<!-- Checks every 4 hours, and at launch when the last check is older (ERNDL-1197); downloads in the background and
+-	     installs on Quit or Restart to Update. -->
+-	<key>SUEnableAutomaticChecks</key>
+-	<true/>
+-	<key>SUScheduledCheckInterval</key>
+-	<integer>14400</integer>
+-	<key>SUAutomaticallyUpdate</key>
+-	<true/>
+-	<!-- The update's signature is checked before anything in it is unpacked, and the appcast must be signed too. -->
+-	<key>SUVerifyUpdateBeforeExtraction</key>
+-	<true/>
+-	<key>SURequireSignedFeed</key>
+-	<true/>
+ 	<!-- System audio's usage string, a key Xcode has no INFOPLIST_KEY_ setting for (the others are in App.xcconfig). -->
+ 	<key>NSAudioCaptureUsageDescription</key>
+ 	<string>A program run by your Pi's agents wants to record your system's audio. Pi Roam does not record audio itself.</string>
+diff --git a/apps/roam-mac/App/PiApp.swift b/apps/roam-mac/App/PiApp.swift
+--- a/apps/roam-mac/App/PiApp.swift
++++ b/apps/roam-mac/App/PiApp.swift
+@@ -2,11 +2,11 @@
+ // PiKit package (PiKit/). Windows showing the page of a Pi, each on its Pi, its scene value, which SwiftUI restores at
+ // relaunch: a new window shows the default Pi; File › New Window opens another (Pi Roam is a multi-window app), the
+ // windows of one Pi sharing its one sign-in. The menu bar item (PiKit's MenuBarItem.swift, made by the app's delegate)
+-// lists the Pis with their switches, the default Pi's Radius sign-in, the updates and Quit; its sign-in opens the
++// lists the Pis with their switches, the default Pi's Radius sign-in and Quit; its sign-in opens the
+ // person's browser (PiKit's BrowserSignIn.swift). At launch SwiftUI opens the default window unless it restored
+ // windows; a launch at login closes it (the background, PiKit's Background.swift); the app starts the Pis left switched
+-// on (PiAppDelegate.swift), lists this Mac's Pis (PiDirectory.swift), and updates itself through Sparkle when its build
+-// has a feed (PiKit's Updater.swift). The pages' downloads go into one list for every window (PiKit's Downloads.swift).
++// on (PiAppDelegate.swift), and lists this Mac's Pis (PiDirectory.swift). It has no updater.
++// The pages' downloads go into one list for every window (PiKit's Downloads.swift).
+ // A link opened in the app (a deep link of its URL scheme naming a Pi's id and a route, App/Info.plist) goes to the
+ // delegate's link opener (PiKit's LinkOpener.swift), which opens its Pi's window, or nothing.
+ // Started with `--pi-env-agent`, the executable becomes This Mac's pi-env agent before any of that (PiEnvAgent.swift).
+@@ -59,7 +59,7 @@
+ 		.commands {
+ 			AppCommands(background: delegate.background)
+ 			PiCommands(windows: delegate.windows)
+-			UpdateCommands(updater: delegate.updater, localPis: delegate.localPis)
++			UpdateCommands(localPis: delegate.localPis)
+ 			ReloadCommands()
+ 			DownloadsCommands(downloads: delegate.downloads)
+ 			HistoryCommands()
+diff --git a/apps/roam-mac/Config/App.xcconfig b/apps/roam-mac/Config/App.xcconfig
+--- a/apps/roam-mac/Config/App.xcconfig
++++ b/apps/roam-mac/Config/App.xcconfig
+@@ -47,19 +47,13 @@
+ INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = A program run by your Pi's agents wants to know your location. Pi Roam does not track location itself.
+ INFOPLIST_KEY_NSPhotoLibraryUsageDescription = A program run by your Pi's agents wants to access your photo library. Pi Roam does not read your photos itself.
+ INFOPLIST_KEY_NSLocalNetworkUsageDescription = Your Pi and the programs its agents run use this to find and connect to devices on your local network.
+-// Keys the build cannot generate (Sparkle's), merged with the generated ones.
++// Keys the build cannot generate, merged with the generated ones.
+ INFOPLIST_FILE = App/Info.plist
+-// The update channel's appcast and EdDSA public key (ERNDL-1383): empty here, so a build has no updater unless it is
+-// given both (scripts/build-app.sh passes them from the environment). Never set in this file: `//` in a URL starts an
+-// xcconfig comment.
+-PI_FEED_URL =
+-PI_SPARKLE_PUBLIC_KEY =
+ // The checkout a Debug build runs Pi Roam from to list this Mac's Pis (PiKit's PiRoamCommand.swift, its Info.plist's
+ // PiCheckout): a Debug build carries no runtime, and is built from a checkout of this repository. Empty in a Release
+ // build, which runs its runtime copy's Pi Roam and names no folder of the machine it was built on.
+ PI_CHECKOUT =
+ PI_CHECKOUT[config=Debug] = $(SRCROOT)/../..
+-// Sparkle.framework is embedded in Contents/Frameworks.
+ LD_RUNPATH_SEARCH_PATHS = @executable_path/../Frameworks
+ ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor
+ 
+diff --git a/apps/roam-mac/PiKit/Package.resolved b/apps/roam-mac/PiKit/Package.resolved
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Package.resolved
++++ /dev/null
+@@ -1,15 +0,0 @@
+-{
+-  "originHash" : "8db2d06931684a6b499de04d835db9be127f804ca34b94841055e1c74282a8b0",
+-  "pins" : [
+-    {
+-      "identity" : "sparkle",
+-      "kind" : "remoteSourceControl",
+-      "location" : "https://github.com/sparkle-project/Sparkle",
+-      "state" : {
+-        "revision" : "ab7d71291238df6e0492143b120c9b696a35f603",
+-        "version" : "2.10.1"
+-      }
+-    }
+-  ],
+-  "version" : 3
+-}
+diff --git a/apps/roam-mac/PiKit/Package.swift b/apps/roam-mac/PiKit/Package.swift
+--- a/apps/roam-mac/PiKit/Package.swift
++++ b/apps/roam-mac/PiKit/Package.swift
+@@ -23,15 +23,10 @@
+ 	products: [
+ 		.library(name: "PiKit", targets: ["PiKit"])
+ 	],
+-	dependencies: [
+-		// The app's updates (Updater.swift). Pinned exactly: it installs code on people's Macs.
+-		.package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.10.1")
+-	],
+ 	targets: [
+ 		// One target, its files in folders by area (Window, Page, Pi, Installation); the tests mirror them.
+ 		.target(
+ 			name: "PiKit",
+-			dependencies: [.product(name: "Sparkle", package: "Sparkle")],
+ 			path: "Sources",
+ 			// The asset catalog holds the bar's Pi logo, a custom symbol (Image's `.piLogo`, generated from it).
+ 			resources: [.process("Resources/Localizable.xcstrings"), .process("Resources/Assets.xcassets")],
+@@ -39,7 +34,7 @@
+ 		),
+ 		.testTarget(
+ 			name: "PiKitTests",
+-			dependencies: ["PiKit", .product(name: "Sparkle", package: "Sparkle")],
++			dependencies: ["PiKit"],
+ 			path: "Tests",
+ 			swiftSettings: swiftSettings
+ 		),
+diff --git a/apps/roam-mac/PiKit/Sources/Installation/ServerUpdate.swift b/apps/roam-mac/PiKit/Sources/Installation/ServerUpdate.swift
+--- a/apps/roam-mac/PiKit/Sources/Installation/ServerUpdate.swift
++++ b/apps/roam-mac/PiKit/Sources/Installation/ServerUpdate.swift
+@@ -1,5 +1,5 @@
+ // The question after an update of the app that found a Pi running from the runtime before it (LocalPiState.swift's
+-// `outdated`): "Restart Pi to finish updating?". Sparkle replaces the app and leaves the Pi server running, as it runs
++// `outdated`): "Restart Pi to finish updating?". Replacing the app leaves the Pi server running, as it runs
+ // from a copy of its own; until it restarts, its agents, page and fixes are the old version's.
+ //
+ // It is the person's decision: a restart ends a command an agent runs just then (a model's answer is asked for again,
+diff --git a/apps/roam-mac/PiKit/Sources/Installation/UpdateCommands.swift b/apps/roam-mac/PiKit/Sources/Installation/UpdateCommands.swift
+--- a/apps/roam-mac/PiKit/Sources/Installation/UpdateCommands.swift
++++ b/apps/roam-mac/PiKit/Sources/Installation/UpdateCommands.swift
+@@ -1,42 +1,24 @@
+-// The updater's items in the app menu (Updater.swift), and the restart an update left to do on a Pi
+-// (ServerUpdate.swift); the menu bar item has AppKit items of the same words (MenuBarItem.swift): both places, as the
+-// menu bar item may be hidden.
++// The restart an update left to do on a Pi (ServerUpdate.swift), in the app menu; the menu bar item has an
++// AppKit item of the same words (MenuBarItem.swift): both places, as the menu bar item may be hidden.
+ 
+ import SwiftUI
+ 
+-/// Check for Updates… after About Pi Roam in the app menu, Restart to Update while an update waits, and Restart Pi to
+-/// Update while a Pi runs an older build than the app's.
++/// Restart Pi to Update after About Pi Roam in the app menu, while a Pi runs an older build than the app's.
+ public struct UpdateCommands: Commands {
+-	private let updater: Updater?
+ 	private let localPis: LocalPis
+ 
+-	/// The app menu's items for `updater`, none without one, and for the outdated ones of `localPis`.
+-	public init(updater: Updater?, localPis: LocalPis) {
+-		self.updater = updater
++	/// The app menu's item for the outdated ones of `localPis`.
++	public init(localPis: LocalPis) {
+ 		self.localPis = localPis
+ 	}
+ 
+-	/// The updater's items, after About Pi Roam.
++	/// The item, after About Pi Roam.
+ 	public var body: some Commands {
+ 		CommandGroup(after: .appInfo) {
+-			if let updater { UpdateMenuItems(updater: updater) }
+ 			RestartPiItem(localPis: localPis)
+ 		}
+ 	}
+ }
+-
+-/// The items, a view so they follow the updater's state.
+-private struct UpdateMenuItems: View {
+-	let updater: Updater
+-
+-	var body: some View {
+-		Button(String(localized: "Check for Updates…", bundle: .module)) { updater.checkForUpdates() }
+-			.disabled(!updater.canCheckForUpdates)
+-		if updater.state == .ready {
+-			Button(String(localized: "Restart to Update", bundle: .module)) { updater.restartToUpdate() }
+-		}
+-	}
+-}
+ 
+ /// Restart Pi to Update, while a Pi runs an older build; a view so it follows them.
+ private struct RestartPiItem: View {
+diff --git a/apps/roam-mac/PiKit/Sources/Installation/UpdateMachine.swift b/apps/roam-mac/PiKit/Sources/Installation/UpdateMachine.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Sources/Installation/UpdateMachine.swift
++++ /dev/null
+@@ -1,164 +0,0 @@
+-// What the app's updater decides (Updater.swift runs it on Sparkle), as one state machine: a pure function from a state
+-// and an event to the next state and its effects, as the start's (LocalPiState.swift). Sparkle's delegate calls, the
+-// reminder's due time and the person's answers come in as events; the effects are the reminder's schedule, its
+-// question, taking both back, and the install. The policy is README's "Updates".
+-//
+-// Each question has a number, so the answer to one taken back never counts for a later one. An install runs last among
+-// a transition's effects: the next reminder's time is taken from the answer, and whatever the install sets off meets
+-// the machine with every other effect done.
+-
+-/// What the updater has for the person now, as the menus show it.
+-public enum UpdateState: Equatable, Sendable {
+-	/// No update waits: Sparkle checks on its schedule.
+-	case noUpdate
+-	/// An update is downloaded and installs on Quit, or now with Restart to Update.
+-	case ready
+-	/// The updater could not start (a broken feed or key in the build): no updates; the reason is in the log.
+-	case unavailable
+-
+-	/// What the menus show for `state`.
+-	init(_ state: UpdateMachine.State) {
+-		switch state {
+-		case .noUpdate: self = .noUpdate
+-		case .ready: self = .ready
+-		case .unavailable: self = .unavailable
+-		}
+-	}
+-}
+-
+-/// The install block Sparkle gave with an update: runs the install and opens the app again.
+-///
+-/// A class so a block is told apart from another by identity: closures cannot be compared.
+-final class UpdateInstall: Equatable {
+-	/// Installs the update.
+-	let run: () -> Void
+-
+-	/// The install block `run`.
+-	init(_ run: @escaping () -> Void) {
+-		self.run = run
+-	}
+-
+-	static func == (lhs: UpdateInstall, rhs: UpdateInstall) -> Bool { lhs === rhs }
+-}
+-
+-/// The person's answer to the reminder that an update waits.
+-enum ReminderAnswer: Equatable {
+-	/// Restart to Update: install the update now.
+-	case restart
+-	/// Later: ask again after another `patience`.
+-	case later
+-}
+-
+-/// The updater's state, its reminder's patience and the number of the questions asked.
+-struct UpdateMachine: Equatable {
+-	/// Where the updater is.
+-	enum State: Equatable {
+-		/// No update waits.
+-		case noUpdate
+-		/// An update waits.
+-		case ready(WaitingUpdate)
+-		/// The updater could not start.
+-		case unavailable
+-	}
+-
+-	/// An update that waits: its version (`CFBundleVersion`), its install block and where its reminder is.
+-	struct WaitingUpdate: Equatable {
+-		/// The update's version: the same one again keeps its reminder.
+-		let version: String
+-		/// The install block Sparkle gave with it last.
+-		var install: UpdateInstall
+-		/// Where its reminder is.
+-		var reminder: Reminder
+-	}
+-
+-	/// Where the reminder of the update that waits is.
+-	enum Reminder: Equatable {
+-		/// The question is asked once its time came and Pi Roam is the active app: the updater tells `reminderDue`.
+-		case scheduled
+-		/// The question `question` is asked: the updater tells its answer.
+-		case asking(question: Int)
+-	}
+-
+-	/// What happened, as the updater tells it.
+-	enum Event: Equatable {
+-		/// The updater did not start.
+-		case startFailed
+-		/// Sparkle downloaded the update of `version`, which waits for Quit; `install` installs it now.
+-		case downloaded(version: String, install: UpdateInstall)
+-		/// The update driver ended with an error.
+-		case aborted
+-		/// The reminder's time came, and Pi Roam is the active app.
+-		case reminderDue
+-		/// The person answered the question `question`.
+-		case answered(ReminderAnswer, question: Int)
+-		/// The person chose Restart to Update in the app menu.
+-		case restartAsked
+-	}
+-
+-	/// What the updater does for a transition.
+-	enum Effect: Equatable {
+-		/// Replace the reminder's schedule with one `after` from now, then `reminderDue` once Pi Roam is the active
+-		/// app.
+-		case remind(after: Duration)
+-		/// Ask the question `question`, then `answered` with its number.
+-		case ask(question: Int)
+-		/// Take back the reminder: its schedule, and its question if one is asked.
+-		case withdraw
+-		/// Run `install`.
+-		case install(UpdateInstall)
+-	}
+-
+-	/// Where the updater is.
+-	private(set) var state = State.noUpdate
+-	/// How long an update waits before the person is asked, and again after each answer: Sparkle's impatient interval.
+-	let patience: Duration
+-	/// The number of the last question asked; none asked yet: 0.
+-	private var questions = 0
+-
+-	/// A machine whose reminder waits `patience`.
+-	init(patience: Duration) {
+-		self.patience = patience
+-	}
+-
+-	/// Takes `event`: the state it leads to, and what the updater does for it.
+-	///
+-	/// An event the state does not wait for changes nothing.
+-	mutating func take(_ event: Event) -> [Effect] {
+-		switch (state, event) {
+-		case (.noUpdate, .startFailed):
+-			state = .unavailable
+-			return []
+-		case (.noUpdate, .downloaded(let version, let install)):
+-			state = .ready(WaitingUpdate(version: version, install: install, reminder: .scheduled))
+-			return [.remind(after: patience)]
+-		case (.ready(var update), .downloaded(let version, let install)) where version == update.version:
+-			update.install = install
+-			state = .ready(update)
+-			return []
+-		case (.ready, .downloaded(let version, let install)):
+-			state = .ready(WaitingUpdate(version: version, install: install, reminder: .scheduled))
+-			return [.withdraw, .remind(after: patience)]
+-		case (.ready, .aborted):
+-			state = .noUpdate
+-			return [.withdraw]
+-		case (.ready(let update), .restartAsked):
+-			// As often as asked: a termination cancelled may be tried again.
+-			return [.install(update.install)]
+-		case (.ready(var update), .reminderDue):
+-			guard update.reminder == .scheduled else { return [] }
+-			questions += 1
+-			update.reminder = .asking(question: questions)
+-			state = .ready(update)
+-			return [.ask(question: questions)]
+-		case (.ready(var update), .answered(let answer, let question)):
+-			// An answer to a question taken back counts for nothing.
+-			guard update.reminder == .asking(question: question) else { return [] }
+-			update.reminder = .scheduled
+-			state = .ready(update)
+-			let next = Effect.remind(after: patience)
+-			return answer == .restart ? [next, .install(update.install)] : [next]
+-		default:
+-			return []
+-		}
+-	}
+-}
+diff --git a/apps/roam-mac/PiKit/Sources/Installation/UpdateReminder.swift b/apps/roam-mac/PiKit/Sources/Installation/UpdateReminder.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Sources/Installation/UpdateReminder.swift
++++ /dev/null
+@@ -1,107 +0,0 @@
+-// The question the app asks once a downloaded update has waited a week (UpdateMachine.swift; owner, 2026-12-08): "An
+-// update is ready. Restart Pi Roam to update?", Restart to Update or Later, asked only while Pi Roam is the active app
+-// (`Activation`; owner, 2026-12-08: never over another app's windows, and no Dock bounce). How the person sees it is
+-// one seam (`ReminderQuestion`, an alert now). It never blocks the app: the alert is a window of its own, with no modal
+-// session, so the app's other work, on the main actor too, goes on while it is open (`runModal()` would hold the main
+-// actor for as long as the alert stayed open). It stays over Pi Roam's windows and takes the keyboard, Return answering
+-// Restart to Update and Escape Later, and hides while another app is active (a click on a Pi Roam window would
+-// otherwise bury it for good). The answer is given the moment the person gives it, so the next week counts from there.
+-// And the question can be taken back: an update that went while it was asked leaves no question that would install
+-// another.
+-
+-import AppKit
+-
+-extension ReminderAnswer {
+-	/// The answer the reminder's alert gave: its first button is Restart to Update.
+-	init(_ response: NSApplication.ModalResponse) {
+-		self = response == .alertFirstButtonReturn ? .restart : .later
+-	}
+-}
+-
+-/// Whether Pi Roam is the active app, which the reminder asks only while it is.
+-@MainActor
+-protocol Activation: AnyObject {
+-	/// Whether Pi Roam is the active app now.
+-	var isActive: Bool { get }
+-	/// Returns once Pi Roam became the active app, which it may have stopped being again by the time this returns;
+-	/// throws `CancellationError` if cancelled before.
+-	func activated() async throws
+-}
+-
+-/// Pi Roam's activation as AppKit tells it.
+-@MainActor
+-final class AppActivation: Activation {
+-	var isActive: Bool { NSApp.isActive }
+-
+-	func activated() async throws {
+-		let (activations, activated) = AsyncStream<Void>.makeStream()
+-		let observers = Observers(self)
+-		observers.observe(.didBecomeActive) { _ in activated.yield() }
+-		defer { observers.removeAll() }
+-		// The stream ends only when the task is cancelled.
+-		var iterator = activations.makeAsyncIterator()
+-		guard await iterator.next() != nil else { throw CancellationError() }
+-	}
+-}
+-
+-/// How the reminder asks the person whether to restart now: one question at a time.
+-@MainActor
+-protocol ReminderQuestion: AnyObject {
+-	/// Asks; `answered` gets the answer the moment the person gives it, or `.later` once `withdraw` took the question
+-	/// back.
+-	func ask(_ answered: @escaping @MainActor (ReminderAnswer) -> Void)
+-	/// Takes back the question asked now, if one is: its update is gone.
+-	func withdraw()
+-}
+-
+-/// The reminder as an alert, shown at once: the reminder asks only while Pi Roam is the active app.
+-@MainActor
+-final class ReminderAlert: NSObject, ReminderQuestion {
+-	/// The alert shown now, and who gets its answer.
+-	private(set) var shown: (alert: NSAlert, answered: @MainActor (ReminderAnswer) -> Void)?
+-
+-	/// The reminder's alert: Restart to Update first (Return, as NSAlert gives its first button), Later second
+-	/// (Escape).
+-	static func alert() -> NSAlert {
+-		let alert = NSAlert()
+-		alert.messageText = String(
+-			localized: "An update is ready. Restart \(AppName.display) to update?", bundle: .module)
+-		alert.addButton(withTitle: String(localized: "Restart to Update", bundle: .module))
+-		alert.addButton(withTitle: String(localized: "Later", bundle: .module)).keyEquivalent = "\u{1b}"
+-		return alert
+-	}
+-
+-	func ask(_ answered: @escaping @MainActor (ReminderAnswer) -> Void) {
+-		let alert = Self.alert()
+-		// The buttons answer here instead of ending a modal session: there is none.
+-		for button in alert.buttons {
+-			button.target = self
+-			button.action = #selector(pressed(_:))
+-		}
+-		alert.layout()
+-		let window = alert.window
+-		// Over Pi Roam's windows, so a click on one does not bury it, and gone while another app is active.
+-		window.level = .floating
+-		window.hidesOnDeactivate = true
+-		window.center()
+-		window.makeKeyAndOrderFront(nil)
+-		shown = (alert, answered)
+-	}
+-
+-	func withdraw() {
+-		close(answering: .later)
+-	}
+-
+-	/// A button of the alert: its tag is its modal response.
+-	@objc private func pressed(_ button: NSButton) {
+-		close(answering: ReminderAnswer(NSApplication.ModalResponse(rawValue: button.tag)))
+-	}
+-
+-	/// Takes the alert away and gives `answer` to who waits for it.
+-	private func close(answering answer: ReminderAnswer) {
+-		guard let shown else { return }
+-		self.shown = nil
+-		shown.alert.window.orderOut(nil)
+-		shown.answered(answer)
+-	}
+-}
+diff --git a/apps/roam-mac/PiKit/Sources/Installation/Updater.swift b/apps/roam-mac/PiKit/Sources/Installation/Updater.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Sources/Installation/Updater.swift
++++ /dev/null
+@@ -1,209 +0,0 @@
+-// The app's own updates, through Sparkle 2 (ERNDL-1383; the macOS part of the Updater, ERNDL-1218); README's "Updates"
+-// says what the person sees. Sparkle's settings are in the app's Info.plist (App/Info.plist, values from
+-// Config/App.xcconfig); a build with no feed (Debug, a local package) has no updater.
+-//
+-// The updater is built as `SPUStandardUpdaterController` builds it (Sparkle 2.10.1,
+-// Sparkle/SPUStandardUpdaterController.m, `_initUpdater`): an `SPUStandardUserDriver` for the host bundle and an
+-// `SPUUpdater` for the same bundle as host and application, with one object as both delegates. The controller always
+-// takes the main bundle; here the bundle is given (the app gives `.main`), so the tests can start one from a bundle of
+-// their own. Where the controller shows a modal alert when its updater fails to start, a feed that is no http(s) URL
+-// with a host, or a failed start, is logged with the reason and shown as `UpdateState.unavailable`. The feed is always
+-// the bundle's: a feed left in the user defaults (Sparkle's deprecated override) is never read.
+-//
+-// A downloaded update opens no window over the person's work: it waits as `UpdateState.ready`, and when to remind the
+-// person of it is the updater's state machine (UpdateMachine.swift). Here Sparkle's delegate calls become its events,
+-// and its effects become Sparkle's install block, the reminder's schedule on the injected clock and the question.
+-
+-import AppKit
+-import OSLog
+-import Observation
+-import Sparkle
+-
+-/// The app's updater: Sparkle's, and what it has for the menus.
+-@MainActor
+-@Observable
+-public final class Updater {
+-	/// What the updater has for the person now.
+-	public var state: UpdateState { UpdateState(machine.state) }
+-	/// Whether Check for Updates… can start a check now: not while a check, a download or a waiting update runs.
+-	public private(set) var canCheckForUpdates = false
+-
+-	/// What the updater decides: the update that waits and its reminder.
+-	private var machine: UpdateMachine
+-	/// The bundle's feed, the one Sparkle reads (`UpdaterDelegate.feedURLString(for:)`).
+-	@ObservationIgnored let feed: String
+-	/// Sparkle's updater.
+-	@ObservationIgnored let sparkle: SPUUpdater
+-	/// Sparkle's delegates, held here: Sparkle holds them weakly.
+-	@ObservationIgnored let delegate: UpdaterDelegate
+-	/// Follows Sparkle's `canCheckForUpdates` into `canCheckForUpdates`.
+-	@ObservationIgnored private var canCheckObservation: NSKeyValueObservation?
+-	/// What the reminder's waits are measured on: a continuous clock, so a week asleep counts.
+-	@ObservationIgnored private let clock: any Clock<Duration>
+-	/// Asks the person whether to restart now (UpdateReminder.swift).
+-	@ObservationIgnored private let question: any ReminderQuestion
+-	/// Whether Pi Roam is the active app: the question waits for it.
+-	@ObservationIgnored private let activation: any Activation
+-	/// The reminder's schedule: waits for its time and for Pi Roam to be the active app, then tells `reminderDue`.
+-	@ObservationIgnored private(set) var reminder: Task<Void, Never>?
+-
+-	isolated deinit {
+-		reminder?.cancel()
+-		question.withdraw()
+-	}
+-
+-	/// The updater of `bundle` (the app gives `.main`), not started yet (`start()`): `nil` when its Info.plist has no
+-	/// feed.
+-	public convenience init?(bundle: Bundle) {
+-		self.init(bundle: bundle, clock: ContinuousClock(), question: ReminderAlert(), activation: AppActivation())
+-	}
+-
+-	/// The updater of `bundle`, its reminder timed by `clock` and asked through `question` once `activation` says
+-	/// Pi Roam is the active app.
+-	init?(bundle: Bundle, clock: any Clock<Duration>, question: any ReminderQuestion, activation: any Activation) {
+-		guard let feed = bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String, !feed.isEmpty else { return nil }
+-		self.feed = feed
+-		self.clock = clock
+-		self.question = question
+-		self.activation = activation
+-		machine = UpdateMachine(
+-			patience: .seconds(SPUUpdaterSettings(hostBundle: bundle).impatientUpdateCheckInterval))
+-		delegate = UpdaterDelegate()
+-		let userDriver = SPUStandardUserDriver(hostBundle: bundle, delegate: delegate)
+-		sparkle = SPUUpdater(hostBundle: bundle, applicationBundle: bundle, userDriver: userDriver, delegate: delegate)
+-		delegate.owner = self
+-		canCheckObservation = sparkle.observe(\.canCheckForUpdates, options: [.initial, .new]) {
+-			[weak self] sparkle, _ in
+-			// Sparkle changes it on the main thread (SPUUpdater.m: every update cycle runs there).
+-			MainActor.assumeIsolated { self?.canCheckForUpdates = sparkle.canCheckForUpdates }
+-		}
+-	}
+-
+-	/// Starts Sparkle's updater: its scheduled checks, and Check for Updates….
+-	///
+-	/// The app starts it once it knows it stays where it is (PiAppDelegate.swift): a check from the disk image fails,
+-	/// yet counts as Sparkle's last one.
+-	public func start() {
+-		// Sparkle takes any feed it can make a URL of, and then stops scheduling checks for good: a feed it cannot use
+-		// would look like an updater with nothing to do.
+-		guard let url = URL(string: feed), ["http", "https"].contains(url.scheme?.lowercased()),
+-			url.host?.isEmpty == false
+-		else {
+-			Logger.app.error(
+-				"the updater did not start: the feed \(self.feed, privacy: .public) is no http(s) URL with a host")
+-			apply(.startFailed)
+-			return
+-		}
+-		do {
+-			try sparkle.start()
+-		} catch {
+-			Logger.app.error("the updater did not start: \(String(describing: error), privacy: .public)")
+-			apply(.startFailed)
+-		}
+-	}
+-
+-	/// Checks for updates now, in Sparkle's window.
+-	public func checkForUpdates() {
+-		sparkle.checkForUpdates()
+-	}
+-
+-	/// Installs the update that waits and opens the app again.
+-	public func restartToUpdate() {
+-		apply(.restartAsked)
+-	}
+-
+-	/// The update `item` is downloaded and waits: Restart to Update runs `install`.
+-	fileprivate func waits(_ item: SUAppcastItem, install: @escaping () -> Void) {
+-		apply(.downloaded(version: item.versionString, install: UpdateInstall(install)))
+-	}
+-
+-	/// The update driver ended with an error: an update that waited is gone with it (its install block does nothing
+-	/// any more), and so is its reminder.
+-	///
+-	/// Other ends (no update found, a failed check) are Sparkle's to log.
+-	fileprivate func aborted(_ error: any Error) {
+-		if case .ready = machine.state {
+-			Logger.app.error("the update that waited ended: \(String(describing: error), privacy: .public)")
+-		}
+-		apply(.aborted)
+-	}
+-
+-	/// Moves the machine with `event` and runs what it asks for.
+-	///
+-	/// An effect may bring an event back at once (a question taken back answers Later): the machine has moved on by
+-	/// then, so that event meets the new state.
+-	private func apply(_ event: UpdateMachine.Event) {
+-		for effect in machine.take(event) { run(effect) }
+-	}
+-
+-	/// Runs what `effect` asks for.
+-	private func run(_ effect: UpdateMachine.Effect) {
+-		switch effect {
+-		case .remind(let wait):
+-			// The effect replaces any reminder: one schedule at a time.
+-			reminder?.cancel()
+-			// A local: Swift does not open the stored existential for the generic call.
+-			let clock = clock
+-			reminder = remind(after: wait, on: clock)
+-		case .ask(let number):
+-			question.ask { [weak self] answer in self?.apply(.answered(answer, question: number)) }
+-		case .withdraw:
+-			reminder?.cancel()
+-			reminder = nil
+-			question.withdraw()
+-		case .install(let install):
+-			install.run()
+-		}
+-	}
+-
+-	/// Waits until `wait` after now (taken here, not when the task first runs: a Mac asleep in between counts), then
+-	/// until Pi Roam is the active app, and tells `reminderDue`; nothing once cancelled.
+-	private func remind(after wait: Duration, on clock: some Clock<Duration>) -> Task<Void, Never> {
+-		let deadline = clock.now.advanced(by: wait)
+-		return Task { [weak self, activation] in
+-			do {
+-				try await clock.sleep(until: deadline, tolerance: nil)
+-				// Checked on the turn that asks: Pi Roam may have become active and left again before this task ran.
+-				while !activation.isActive { try await activation.activated() }
+-			} catch {
+-				return
+-			}
+-			// The update may have gone since the clock or the activation woke this task.
+-			guard !Task.isCancelled else { return }
+-			self?.apply(.reminderDue)
+-		}
+-	}
+-}
+-
+-/// Sparkle's two delegates in one object, as the controller is given them, passing the updater's events to its owner.
+-@MainActor
+-final class UpdaterDelegate: NSObject, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+-	weak var owner: Updater?
+-
+-	/// The bundle's feed, never one left in the user defaults.
+-	func feedURLString(for updater: SPUUpdater) -> String? {
+-		owner?.feed
+-	}
+-
+-	/// A downloaded update waits for Quit: the app takes over offering it (Restart to Update), with no window.
+-	func updater(
+-		_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+-		immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+-	) -> Bool {
+-		owner?.waits(item, install: immediateInstallHandler)
+-		// Yes: the install block works only then, and Sparkle pauses its checks until the app quits.
+-		return true
+-	}
+-
+-	/// The update driver ended with an error.
+-	func updater(_ updater: SPUUpdater, didAbortWithError error: any Error) {
+-		owner?.aborted(error)
+-	}
+-
+-	/// Updates Sparkle shows on schedule come gently: in front only when the app was just launched or the Mac was idle,
+-	/// else once the person comes back to the app.
+-	///
+-	/// Nonisolated: unlike `SPUUpdaterDelegate`, Sparkle's user driver delegate is not bound to the main actor, so its
+-	/// members may not be either.
+-	nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+-}
+diff --git a/apps/roam-mac/PiKit/Sources/Logger+Pi.swift b/apps/roam-mac/PiKit/Sources/Logger+Pi.swift
+--- a/apps/roam-mac/PiKit/Sources/Logger+Pi.swift
++++ b/apps/roam-mac/PiKit/Sources/Logger+Pi.swift
+@@ -16,8 +16,8 @@
+ 	/// Radius: its commands, its listing, the connection to its Pis and the default Pi's sign-in (RadiusCommands.swift,
+ 	/// RadiusSource.swift, RadiusConnection.swift, RadiusAccountSignIn.swift, BrowserSignIn.swift).
+ 	static let radius = Logger(subsystem: piSubsystem, category: "radius")
+-	/// The app's own life (Installation/, Background.swift): the move to Applications (AppMove.swift), its updates
+-	/// (Updater.swift) and whether Pi keeps running in the background (Background.swift).
++	/// The app's own life (Installation/, Background.swift): the move to Applications (AppMove.swift) and
++	/// whether Pi keeps running in the background (Background.swift).
+ 	static let app = Logger(subsystem: piSubsystem, category: "app")
+ }
+ 
+diff --git a/apps/roam-mac/PiKit/Sources/Observers.swift b/apps/roam-mac/PiKit/Sources/Observers.swift
+--- a/apps/roam-mac/PiKit/Sources/Observers.swift
++++ b/apps/roam-mac/PiKit/Sources/Observers.swift
+@@ -1,5 +1,5 @@
+ // What the app's parts follow (ChromeTracker, TitlebarDrag, FullScreenClickForwarder, PageKeyboard, PiWindowModel and
+-// UpdateReminder's `AppActivation`): AppKit's notifications and key-value changes, each taken on the main actor and
++// others): AppKit's notifications and key-value changes, each taken on the main actor and
+ // given to its owner while the owner lives, and all removed together, at the latest when the observers go.
+ //
+ // AppKit's notifications come as its typed main-actor messages (`NSWindow.WillCloseMessage` and the like), which the
+diff --git a/apps/roam-mac/PiKit/Sources/Page/PageHost.swift b/apps/roam-mac/PiKit/Sources/Page/PageHost.swift
+--- a/apps/roam-mac/PiKit/Sources/Page/PageHost.swift
++++ b/apps/roam-mac/PiKit/Sources/Page/PageHost.swift
+@@ -42,7 +42,9 @@
+ 	init(storeID: UUID, downloads: Downloads?, open: @escaping @MainActor (URL) -> Void) {
+ 		var configuration = WebPage.Configuration()
+ 		store = WKWebsiteDataStore(forIdentifier: storeID)
++		store.proxyConfigurations = PageProxy.configurations(ProcessInfo.processInfo.environment)
+ 		configuration.websiteDataStore = store
++		if !store.proxyConfigurations.isEmpty { PageProxy.withoutPeerConnections(configuration.userContentController) }
+ 		self.downloads = downloads
+ 		bridge = HostBridge(configuration: &configuration)
+ 		navigation = PageNavigation(open: open)
+diff --git a/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift b/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift
+new file mode 100644
+--- /dev/null
++++ b/apps/roam-mac/PiKit/Sources/Page/PageProxy.swift
+@@ -0,0 +1,50 @@
++// The proxy a page's own requests go through: `HTTPS_PROXY`'s, when the app is started with one (a firewall that asks
++// about each site, as QuicksandSLS's). WebKit makes a page's requests in processes of the system's, which read no
++// environment and run outside a sandbox the app is started in, so a widget an agent wrote could reach any site past
++// such a firewall. The Pi's own page on this Mac is loaded directly. No request falls back to a direct connection.
++
++import Foundation
++import Network
++import WebKit
++
++enum PageProxy {
++	/// The hosts that are this Mac, reached directly.
++	static let direct = ["127.0.0.1", "localhost"]
++
++	/// The proxies for a page's data store, as the environment's `HTTPS_PROXY` names them.
++	///
++	/// None without one.
++	static func configurations(_ environment: [String: String]) -> [ProxyConfiguration] {
++		guard let endpoint = endpoint(environment) else { return [] }
++		var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
++		proxy.excludedDomains = direct
++		proxy.allowFailover = false
++		return [proxy]
++	}
++
++	/// Takes WebRTC from every frame of a page that uses a proxy, before the frame's own scripts run.
++	///
++	/// Its UDP goes around an HTTP proxy, so a widget could send data past the firewall with it. Pi Roam uses none.
++	@MainActor static func withoutPeerConnections(_ controller: WKUserContentController) {
++		controller.addUserScript(
++			WKUserScript(source: noPeerConnections, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page)
++		)
++	}
++
++	static let noPeerConnections = """
++		for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection'])
++			Object.defineProperty(globalThis, name, { value: undefined, writable: false, configurable: false });
++		"""
++
++	/// The proxy `HTTPS_PROXY` (else `https_proxy`) names: an `http:` address with a host and a port.
++	///
++	/// Any other value that is set gives a closed port of this Mac: a proxy that was asked for and can't be used never
++	/// means none.
++	static func endpoint(_ environment: [String: String]) -> NWEndpoint? {
++		guard let text = environment["HTTPS_PROXY"] ?? environment["https_proxy"], !text.isEmpty else { return nil }
++		guard let url = URLComponents(string: text), url.scheme == "http", let host = url.host, !host.isEmpty,
++			let number = url.port, let value = UInt16(exactly: number), let port = NWEndpoint.Port(rawValue: value)
++		else { return .hostPort(host: "127.0.0.1", port: 1) }
++		return .hostPort(host: NWEndpoint.Host(host), port: port)
++	}
++}
+diff --git a/apps/roam-mac/PiKit/Sources/Pi/LocalPiState.swift b/apps/roam-mac/PiKit/Sources/Pi/LocalPiState.swift
+--- a/apps/roam-mac/PiKit/Sources/Pi/LocalPiState.swift
++++ b/apps/roam-mac/PiKit/Sources/Pi/LocalPiState.swift
+@@ -24,7 +24,7 @@
+ // stopping Pi waits for the person's next ask; a bundle without a payload stops nothing, as it starts nothing. A Pi the
+ // person left switched off is `stopped` from the app's launch (`leftOff`), so its cover offers Start Pi.
+ //
+-// An update of the app leaves the Pi running from the runtime before it (Updater.swift), so a running Pi used as it is
++// An update of the app leaves the Pi running from the runtime before it, so a running Pi used as it is
+ // is compared with the bundle's build (`compare`): one the app started from an older build is `outdated`. It is used all
+ // the same, and restarted only when the person says so (`restartAsked`; ServerUpdate.swift asks): the copy's `pi-roam
+ // restart`, through the start's steps, which stops the old one only once the new one is copied and its Node ran, and only
+diff --git a/apps/roam-mac/PiKit/Sources/Pi/Runtime.swift b/apps/roam-mac/PiKit/Sources/Pi/Runtime.swift
+--- a/apps/roam-mac/PiKit/Sources/Pi/Runtime.swift
++++ b/apps/roam-mac/PiKit/Sources/Pi/Runtime.swift
+@@ -4,7 +4,7 @@
+ // `scripts/sign-app.sh`: one line `<sha256> <size> <path>` per file), so an unchanged payload is never copied twice.
+ // The root is the caller's (ERNDL-1197: `~/Library/Application Support/Pi/runtime/`, kept out of Time Machine: the
+ // bundle makes a copy again); besides the copies it holds the lock below. A copy touches nothing there but its own
+-// staging folders and its key's folder. The app's own updates (Sparkle) replace the bundle and use no copy.
++// staging folders and its key's folder. A new build replaces the bundle and uses no copy.
+ //
+ // The copy is a clone of the payload's folder: one `clonefile`, under 1 s for Pi Roam's 28,000 files on an M2, where
+ // cloning them one by one took 12 s. Across volumes, where APFS cannot clone, it is copied file by file instead
+diff --git a/apps/roam-mac/PiKit/Sources/PiAppDelegate.swift b/apps/roam-mac/PiKit/Sources/PiAppDelegate.swift
+--- a/apps/roam-mac/PiKit/Sources/PiAppDelegate.swift
++++ b/apps/roam-mac/PiKit/Sources/PiAppDelegate.swift
+@@ -1,17 +1,15 @@
+ // The app's delegate: it holds the move to Applications (AppMove.swift), the starts of this Mac's Pis (LocalPis.swift),
+-// the directory of Pis (PiDirectory.swift: This Mac's and the default Pi's Radius account's), the app's updater
+-// (Updater.swift), the pages' downloads (Downloads.swift), whether the app goes on in the background
+-// (Background.swift), the menu bar item's Radius account (RadiusAccountSignIn.swift) and the menu bar item
+-// (MenuBarItem.swift) for the app's life, and runs the launch's steps in their order once the app finished launching,
+-// where the move's alert can show: first the background's step, which at a launch by the login item (the app opening at
+-// login, said by the launch's Apple event, `keyAELaunchedAsLogInItem`) closes the window SwiftUI opened and leaves the
+-// Dock (Background.swift); then the move; then, unless the app moved and quits, the updater's start, only where the app
+-// stays unasked (a writable volume: from a read-only one Sparkle cannot replace the app, yet a failed check counts as
+-// its last), the start of the Pis the person left switched on (the default Pi, at login every one: LocalPis.swift) and
+-// the directory's first refresh (nothing lists Pis before: from a disk image it would copy the runtime before the
+-// move). It gives the Dock its menu of Pis (PiMenuContent.swift): a pick brings forward a window showing that Pi, else
+-// opens one (HIG, Dock menus); with ⌥, a new one. AppKit asks for it as the menu opens, which the directory takes as a
+-// menu opening (AppKit may tell no menu's tracking for the Dock's).
++// the directory of Pis (PiDirectory.swift: This Mac's and the default Pi's Radius account's), the pages' downloads
++// (Downloads.swift), whether the app goes on in the background (Background.swift), the menu bar item's Radius account
++// (RadiusAccountSignIn.swift) and the menu bar item (MenuBarItem.swift) for the app's life, and runs the launch's steps
++// in their order once the app finished launching, where the move's alert can show: first the background's step, which
++// at a launch by the login item (the app opening at login, said by the launch's Apple event,
++// `keyAELaunchedAsLogInItem`) closes the window SwiftUI opened and leaves the Dock (Background.swift); then the move;
++// then, unless the app moved and quits, the start of the Pis the person left switched on (the default Pi, at login
++// every one: LocalPis.swift) and the directory's first refresh (nothing lists Pis before: from a disk image it would
++// copy the runtime before the move). It gives the Dock its menu of Pis (PiMenuContent.swift): a pick brings forward a
++// window showing that Pi, else opens one (HIG, Dock menus); with ⌥, a new one. AppKit asks for it as the menu opens,
++// which the directory takes as a menu opening (AppKit may tell no menu's tracking for the Dock's).
+ //
+ // The launch window and the window of a reopen with none are SwiftUI's own (its scene's default value, the default Pi).
+ // The menu bar item, AppKit's, opens windows through SwiftUI's `openWindow`, which no view's environment reaches there:
+@@ -27,7 +25,7 @@
+ import AppKit
+ import SwiftUI
+ 
+-/// The app's delegate: the move to Applications, the starts of this Mac's Pis, the directory of Pis, the updater, the
++/// The app's delegate: the move to Applications, the starts of this Mac's Pis, the directory of Pis, the
+ /// downloads, the background, the Radius account and the link opener, for the app's life.
+ @MainActor
+ public final class PiAppDelegate: NSObject, NSApplicationDelegate {
+@@ -41,8 +39,6 @@
+ 	public let downloads = Downloads()
+ 	/// The move to Applications, which the windows' covers say.
+ 	public let appMove: AppMove
+-	/// The app's updater; none in a build with no feed (Debug, a local package).
+-	public let updater: Updater?
+ 	/// Whether Pi keeps running in the background.
+ 	public let background: Background
+ 	/// The default Pi's Radius account, for the menu bar item.
+@@ -57,7 +53,7 @@
+ 	private let linkOpener: LinkOpener
+ 
+ 	/// The delegate of the app: the starts of its Pis, its directory of This Mac's Pis and the default Pi's Radius
+-	/// account's, its move to Applications, its updater, its background, its Radius account and its link opener (the
++	/// account's, its move to Applications, its background, its Radius account and its link opener (the
+ 	/// bundle identifier the scheme), of the main bundle; the starts and This Mac's pi-roam share one copy of the
+ 	/// runtime.
+ 	public override convenience init() {
+@@ -75,8 +71,7 @@
+ 			defaultPi: localPis.defaultPi, directory: directory, scheme: Bundle.main.bundleIdentifier ?? "",
+ 			actions: .app(windowOpener: opener, windows: windows, background: background))
+ 		self.init(
+-			localPis: localPis, directory: directory, appMove: AppMove(), updater: Updater(bundle: .main),
+-			background: background,
++			localPis: localPis, directory: directory, appMove: AppMove(), background: background,
+ 			radiusAccount: RadiusAccountSignIn(
+ 				channel: localPis.defaultPi.channel, confirmSignOut: SignOutAlert.confirm),
+ 			windowOpener: opener, windows: windows, linkOpener: linkOpener)
+@@ -85,16 +80,15 @@
+ 		ServerUpdate.follow(localPis)
+ 	}
+ 
+-	/// The delegate running the launch with `localPis`, `directory`, `appMove`, `updater`, `background`,
++	/// The delegate running the launch with `localPis`, `directory`, `appMove`, `background`,
+ 	/// `radiusAccount`, `windowOpener`, `windows` and `linkOpener`.
+ 	init(
+-		localPis: LocalPis, directory: PiDirectory, appMove: AppMove, updater: Updater?, background: Background,
++		localPis: LocalPis, directory: PiDirectory, appMove: AppMove, background: Background,
+ 		radiusAccount: RadiusAccountSignIn, windowOpener: WindowOpener, windows: OpenWindows, linkOpener: LinkOpener
+ 	) {
+ 		self.localPis = localPis
+ 		self.directory = directory
+ 		self.appMove = appMove
+-		self.updater = updater
+ 		self.background = background
+ 		self.radiusAccount = radiusAccount
+ 		self.windowOpener = windowOpener
+@@ -126,8 +120,7 @@
+ 	/// the app brought back into the Dock and forward; Sign In to Radius… opens the person's browser.
+ 	private func makeMenuBarItem(account: any PiSource) -> MenuBarItem {
+ 		let models = MenuBarItem.Models(
+-			directory: directory, localPis: localPis, background: background, radius: radiusAccount, account: account,
+-			updater: updater)
++			directory: directory, localPis: localPis, background: background, radius: radiusAccount, account: account)
+ 		return MenuBarItem(
+ 			models: models,
+ 			open: { [windowOpener, windows, background] pi, placement in
+@@ -167,17 +160,10 @@
+ 	}
+ 
+ 	/// The launch's steps for the app at `bundle`, on a read-only volume or not (`readOnly`), at login or not
+-	/// (`login`): the move first, then, unless the app moved and quits, the updater's start, the starts of the Pis
+-	/// left switched on and the directory's first refresh.
++	/// (`login`): the move first, then, unless the app moved and quits, the starts of the Pis left switched on and the
++	/// directory's first refresh.
+ 	func launch(_ bundle: URL, readOnly: Bool, login: Bool = false) {
+-		appMove.atLaunch(bundle, readOnly: readOnly) { [localPis, directory, updater] stay in
+-			switch stay {
+-			case .notNeeded:
+-				updater?.start()
+-			case .declined, .failed:
+-				// Still on the read-only volume.
+-				break
+-			}
++		appMove.atLaunch(bundle, readOnly: readOnly) { [localPis, directory] _ in
+ 			localPis.launched(login: login)
+ 			directory.launched()
+ 		}
+diff --git a/apps/roam-mac/PiKit/Sources/Resources/Localizable.xcstrings b/apps/roam-mac/PiKit/Sources/Resources/Localizable.xcstrings
+--- a/apps/roam-mac/PiKit/Sources/Resources/Localizable.xcstrings
++++ b/apps/roam-mac/PiKit/Sources/Resources/Localizable.xcstrings
+@@ -1,20 +1,8 @@
+ {
+   "sourceLanguage": "en",
+   "strings": {
+-    "Check for Updates…": {
+-      "comment": "App menu, after About Pi Roam: checks for a new version of the app now, in the updater's window",
+-      "extractionState": "manual"
+-    },
+-    "Restart to Update": {
+-      "comment": "App menu, and a button of the alert that an update is ready: installs the downloaded update and opens the app again",
+-      "extractionState": "manual"
+-    },
+-    "An update is ready. Restart %@ to update?": {
+-      "comment": "The alert after a downloaded update has waited a week; its buttons are Restart to Update and Later. %@ is the app's name (Pi Roam, the dev app's Pi Roam Dev)",
+-      "extractionState": "manual"
+-    },
+     "Later": {
+-      "comment": "A button of the alert that an update is ready: asks again a week later",
++      "comment": "Button of the alert that asks whether to restart Pi to finish updating: leaves Pi running",
+       "extractionState": "manual"
+     },
+     "OK": {
+diff --git a/apps/roam-mac/PiKit/Sources/Window/MenuBarItem.swift b/apps/roam-mac/PiKit/Sources/Window/MenuBarItem.swift
+--- a/apps/roam-mac/PiKit/Sources/Window/MenuBarItem.swift
++++ b/apps/roam-mac/PiKit/Sources/Window/MenuBarItem.swift
+@@ -1,7 +1,7 @@
+ // The menu bar item (ERNDL-1220): AppKit's status item and its menu, the app's one place that knows them. SwiftUI's
+ // `MenuBarExtra` cannot draw the menu's switches (PiMenuRow.swift, measured), so the item is AppKit's, kept to this
+ // file: it holds no state of its own, reads the app's models (the directory of Pis, the starts of this Mac's Pis, the
+-// Radius account, the updater, the background) and passes the person's picks on to them. Its menu, laid out as the
++// Radius account, the background) and passes the person's picks on to them. Its menu, laid out as the
+ // Wi-Fi menu (owner, 2026-12-18):
+ //
+ //   This Mac                                    (each source of Pis a section, its title the header)
+@@ -15,8 +15,8 @@
+ //   <the Pis shared with the account>           (each "<name> · <its organization>")
+ //   Sign Out of Radius
+ //   ─────
+-//   Check for Updates…, Restart to Update (while an update waits), Restart Pi to Update (while a Pi runs an older build
+-//     than the app's), Allow Pi Roam to Open at Login… (while macOS waits for the person's approval)
++//   Restart Pi to Update (while a Pi runs an older build than the app's), Allow Pi Roam to Open at Login… (while
++//     macOS waits for the person's approval)
+ //   ─────
+ //   Quit Pi Roam ⌘Q
+ //
+@@ -37,7 +37,7 @@
+ // AppKit then sets `isVisible` to false), Show in Menu Bar in the app menu brings it back (AppCommands.swift). Both go
+ // through the user default `showsMenuBarItem`, which the item follows; `autosaveName` keeps its place in the menu bar.
+ // Every item is also elsewhere (HIG: the system may hide the item, and people may remove it): the Pis in the switcher
+-// and the Dock's menu; the Radius sign-in in the default Pi's Settings → Radius; the updates and Quit in the app menu.
++// and the Dock's menu; the Radius sign-in in the default Pi's Settings → Radius; the restart and Quit in the app menu.
+ // A click in the menu bar does not activate the app: what opens a window brings it forward (and back into the Dock from
+ // the background, Background.swift).
+ 
+@@ -57,8 +57,6 @@
+ 		let radius: RadiusAccountSignIn
+ 		/// The source of the default Pi's Radius account, whose section has the sign-in.
+ 		let account: any PiSource
+-		/// The app's updater, if its build has one.
+-		let updater: Updater?
+ 	}
+ 
+ 	private let models: Models
+@@ -165,21 +163,6 @@
+ 			sections.append([.sectionHeader(title: source.title)] + listed(source))
+ 		}
+ 		var updates: [NSMenuItem] = []
+-		if let updater = models.updater {
+-			updates.append(
+-				ActionItem(
+-					String(localized: "Check for Updates…", bundle: .module), enabled: updater.canCheckForUpdates
+-				) {
+-					// A click in the menu bar does not activate the app: Sparkle's window would open behind the active
+-					// app's.
+-					NSApp.activate()
+-					updater.checkForUpdates()
+-				})
+-			if updater.state == .ready {
+-				updates.append(
+-					ActionItem(String(localized: "Restart to Update", bundle: .module)) { updater.restartToUpdate() })
+-			}
+-		}
+ 		if !models.localPis.outdated.isEmpty {
+ 			updates.append(
+ 				ActionItem(String(localized: "Restart Pi to Update", bundle: .module)) { [models] in
+diff --git a/apps/roam-mac/PiKit/Tests/Installation/ManualClock.swift b/apps/roam-mac/PiKit/Tests/Installation/ManualClock.swift
+--- a/apps/roam-mac/PiKit/Tests/Installation/ManualClock.swift
++++ b/apps/roam-mac/PiKit/Tests/Installation/ManualClock.swift
+@@ -1,4 +1,4 @@
+-// A clock the test moves (UpdaterTests.swift: an update's reminder after a week): time passes only by `advance`, and a
++// A clock the test moves (PageModelTests.swift, RadiusConnectionTests.swift): time passes only by `advance`, and a
+ // sleep ends once the clock reached its deadline, or with `CancellationError` when its task is cancelled.
+ 
+ import Foundation
+diff --git a/apps/roam-mac/PiKit/Tests/Installation/UpdateMachineTests.swift b/apps/roam-mac/PiKit/Tests/Installation/UpdateMachineTests.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Tests/Installation/UpdateMachineTests.swift
++++ /dev/null
+@@ -1,151 +0,0 @@
+-// The updater's state machine (UpdateMachine.swift), as tables with no clock.
+-
+-import Testing
+-
+-@testable import PiKit
+-
+-@Suite struct UpdateMachineTests {
+-	/// The machine's patience: not a week, so a week written into the machine shows.
+-	private static let patience = Duration.seconds(3 * 24 * 60 * 60)
+-
+-	/// The install blocks of the tests' updates: update 2's, update 2's handed again (Sparkle gives a new block each
+-	/// time), and update 3's.
+-	fileprivate struct Installs {
+-		let first = UpdateInstall {}
+-		let again = UpdateInstall {}
+-		let other = UpdateInstall {}
+-	}
+-
+-	/// Every state, by the events that reach it.
+-	enum From: String, CaseIterable {
+-		case noUpdate, unavailable, waiting, asking
+-
+-		/// The events that reach the state.
+-		fileprivate func events(_ installs: Installs) -> [UpdateMachine.Event] {
+-			switch self {
+-			case .noUpdate: []
+-			case .unavailable: [.startFailed]
+-			case .waiting: [.downloaded(version: "2", install: installs.first)]
+-			case .asking: [.downloaded(version: "2", install: installs.first), .reminderDue]
+-			}
+-		}
+-	}
+-
+-	/// Every event, an answer to the question asked and one to an earlier question among them.
+-	enum On: String, CaseIterable {
+-		case startFailed, sameUpdate, otherUpdate, aborted, reminderDue, restartAnswered, laterAnswered
+-		case earlierQuestionAnswered, restartAsked
+-
+-		/// The event.
+-		fileprivate func event(_ installs: Installs) -> UpdateMachine.Event {
+-			switch self {
+-			case .startFailed: .startFailed
+-			case .sameUpdate: .downloaded(version: "2", install: installs.again)
+-			case .otherUpdate: .downloaded(version: "3", install: installs.other)
+-			case .aborted: .aborted
+-			case .reminderDue: .reminderDue
+-			case .restartAnswered: .answered(.restart, question: 1)
+-			case .laterAnswered: .answered(.later, question: 1)
+-			case .earlierQuestionAnswered: .answered(.restart, question: 0)
+-			case .restartAsked: .restartAsked
+-			}
+-		}
+-	}
+-
+-	/// The transitions the machine makes: from a state on an event, the state it leads to and its effects.
+-	private static func transitions(
+-		_ installs: Installs
+-	) -> [(from: From, on: On, to: UpdateMachine.State, effects: [UpdateMachine.Effect])] {
+-		let waiting = UpdateMachine.WaitingUpdate(version: "2", install: installs.first, reminder: .scheduled)
+-		let asking = UpdateMachine.WaitingUpdate(version: "2", install: installs.first, reminder: .asking(question: 1))
+-		let again = UpdateMachine.WaitingUpdate(version: "2", install: installs.again, reminder: .scheduled)
+-		let other = UpdateMachine.WaitingUpdate(version: "3", install: installs.other, reminder: .scheduled)
+-		return [
+-			(.noUpdate, .startFailed, .unavailable, []),
+-			(.noUpdate, .sameUpdate, .ready(again), [.remind(after: patience)]),
+-			(.noUpdate, .otherUpdate, .ready(other), [.remind(after: patience)]),
+-			(.waiting, .sameUpdate, .ready(again), []),
+-			(.waiting, .otherUpdate, .ready(other), [.withdraw, .remind(after: patience)]),
+-			(.waiting, .aborted, .noUpdate, [.withdraw]),
+-			(.waiting, .reminderDue, .ready(asking), [.ask(question: 1)]),
+-			(.waiting, .restartAsked, .ready(waiting), [.install(installs.first)]),
+-			(
+-				.asking, .sameUpdate,
+-				.ready(
+-					UpdateMachine.WaitingUpdate(version: "2", install: installs.again, reminder: .asking(question: 1))),
+-				[]
+-			),
+-			(.asking, .otherUpdate, .ready(other), [.withdraw, .remind(after: patience)]),
+-			(.asking, .aborted, .noUpdate, [.withdraw]),
+-			(.asking, .restartAnswered, .ready(waiting), [.remind(after: patience), .install(installs.first)]),
+-			(.asking, .laterAnswered, .ready(waiting), [.remind(after: patience)]),
+-			(.asking, .restartAsked, .ready(asking), [.install(installs.first)]),
+-		]
+-	}
+-
+-	/// A machine that took `events`, with the effects of the last.
+-	private static func taking(_ events: [UpdateMachine.Event]) -> (UpdateMachine, [UpdateMachine.Effect]) {
+-		var machine = UpdateMachine(patience: patience)
+-		var effects: [UpdateMachine.Effect] = []
+-		for event in events { effects = machine.take(event) }
+-		return (machine, effects)
+-	}
+-
+-	@Test(arguments: From.allCases, On.allCases)
+-	func `each event leads where the table says, and any other changes nothing`(from: From, on: On) throws {
+-		let installs = Installs()
+-		var (machine, _) = Self.taking(from.events(installs))
+-		let before = machine
+-		let effects = machine.take(on.event(installs))
+-		guard let transition = Self.transitions(installs).first(where: { $0.from == from && $0.on == on }) else {
+-			#expect(effects == [])
+-			#expect(machine == before)
+-			return
+-		}
+-		#expect(machine.state == transition.to)
+-		#expect(effects == transition.effects)
+-	}
+-
+-	@Test func `each question has a number of its own, so an earlier one's answer counts for nothing`() {
+-		let installs = Installs()
+-		var (machine, effects) = Self.taking(
+-			From.asking.events(installs) + [.answered(.later, question: 1), .reminderDue])
+-		#expect(effects == [.ask(question: 2)])
+-		let before = machine
+-		#expect(machine.take(.answered(.restart, question: 1)) == [])
+-		#expect(machine == before)
+-		#expect(
+-			machine.take(.answered(.restart, question: 2)) == [.remind(after: Self.patience), .install(installs.first)])
+-	}
+-
+-	/// How a second question comes to be asked for another update.
+-	enum Replacement: String, CaseIterable {
+-		/// The first update went with an abort, then another was downloaded.
+-		case abortThenDownload
+-		/// Another update was downloaded over the first.
+-		case download
+-
+-		/// The events that replace the update.
+-		fileprivate func events(_ installs: Installs) -> [UpdateMachine.Event] {
+-			switch self {
+-			case .abortThenDownload: [.aborted, .downloaded(version: "3", install: installs.other)]
+-			case .download: [.downloaded(version: "3", install: installs.other)]
+-			}
+-		}
+-	}
+-
+-	@Test(arguments: Replacement.allCases)
+-	func `the first update's answer, coming while the next update's question is open, installs nothing`(
+-		replacement: Replacement
+-	) {
+-		let installs = Installs()
+-		var (machine, effects) = Self.taking(
+-			From.asking.events(installs) + replacement.events(installs) + [.reminderDue])
+-		#expect(effects == [.ask(question: 2)])
+-		let before = machine
+-		#expect(machine.take(.answered(.restart, question: 1)) == [])
+-		#expect(machine == before)
+-		#expect(
+-			machine.take(.answered(.restart, question: 2)) == [.remind(after: Self.patience), .install(installs.other)])
+-	}
+-}
+diff --git a/apps/roam-mac/PiKit/Tests/Installation/UpdateReminderTests.swift b/apps/roam-mac/PiKit/Tests/Installation/UpdateReminderTests.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Tests/Installation/UpdateReminderTests.swift
++++ /dev/null
+@@ -1,110 +0,0 @@
+-// The reminder's question as an alert, and Pi's activation as AppKit says it (UpdateReminder.swift). Every alert a test
+-// opens is taken away when the test ends, also when it fails: one left on screen ended the test process early.
+-//
+-// Not pinned: that the alert becomes the key window, and that `AppActivation.isActive` answers true while Pi is active.
+-// Both need the tests' process to be the active app, which `swift test`'s process cannot become (measured, 20 s).
+-
+-import AppKit
+-import Testing
+-
+-@testable import PiKit
+-
+-extension OnScreen {
+-	@Suite @MainActor struct ReminderAlertTests {
+-		@Test func theAlertOffersRestartToUpdateOnReturnAndLaterOnEscape() {
+-			let alert = ReminderAlert.alert()
+-			#expect(alert.messageText == "An update is ready. Restart \(AppName.display) to update?")
+-			#expect(alert.buttons.map(\.title) == ["Restart to Update", "Later"])
+-			#expect(alert.buttons.map(\.keyEquivalent) == ["\r", "\u{1b}"])
+-			#expect(ReminderAnswer(.alertFirstButtonReturn) == .restart)
+-			#expect(ReminderAnswer(.alertSecondButtonReturn) == .later)
+-		}
+-
+-		/// Asks `question`, gives `body` the alert shown and what answered it so far, and takes the alert away after,
+-		/// also after a failure.
+-		private func asking(
+-			_ question: ReminderAlert, _ body: (NSAlert, @MainActor () -> ReminderAnswer?) async throws -> Void
+-		) async throws {
+-			var answer: ReminderAnswer?
+-			question.ask { answer = $0 }
+-			let alert = try #require(question.shown?.alert)
+-			defer {
+-				question.withdraw()
+-				alert.window.orderOut(nil)
+-			}
+-			try await body(alert, { answer })
+-		}
+-
+-		@Test(arguments: [(0, ReminderAnswer.restart), (1, .later)])
+-		func itAsksWithoutBlockingTheMainActorAndItsButtonsAnswer(_ button: Int, _ expected: ReminderAnswer)
+-			async throws
+-		{
+-			try await asking(ReminderAlert()) { alert, answer in
+-				#expect(alert.window.isVisible)
+-				#expect(alert.window.level == .floating, "over Pi's windows")
+-				#expect(alert.window.hidesOnDeactivate, "never over another app's")
+-				#expect(await Task { @MainActor in "ran" }.value == "ran", "the main actor runs other work meanwhile")
+-				alert.buttons[button].performClick(nil)
+-				#expect(answer() == expected)
+-				#expect(!alert.window.isVisible, "and the alert is gone")
+-			}
+-		}
+-
+-		@Test func aWithdrawnQuestionGoesAwayAndAnswersLater() async throws {
+-			let question = ReminderAlert()
+-			try await asking(question) { alert, answer in
+-				question.withdraw()
+-				#expect(answer() == .later)
+-				#expect(!alert.window.isVisible)
+-				question.withdraw()
+-				#expect(answer() == .later, "once")
+-			}
+-		}
+-
+-		@Test func piIsActiveAsAppKitSaysAndBecomingActiveEndsTheWait() async throws {
+-			let activation = AppActivation()
+-			// The tests' process is never active (above): this pins that the answer is AppKit's, not a constant true.
+-			#expect(activation.isActive == NSApp.isActive)
+-			var started = false
+-			var ended = false
+-			let waiting = Task {
+-				started = true
+-				// Ended only by returning, not by throwing.
+-				do {
+-					try await activation.activated()
+-					ended = true
+-				} catch {}
+-			}
+-			defer { waiting.cancel() }
+-			// It waits, until AppKit's word: nothing else posts that word in this process, so a wait that returned on
+-			// its own would have ended within these turns of the main actor.
+-			try await until("the wait started") { started }
+-			for _ in 0..<20 { await Task.yield() }
+-			try await Task.sleep(for: .milliseconds(100))
+-			#expect(!ended, "still waiting before AppKit's word")
+-			// AppKit's word ends the wait; said again until the wait, which starts on a later turn of the main actor,
+-			// heard it.
+-			try await until("the wait ended") {
+-				NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+-				return ended
+-			}
+-		}
+-
+-		@Test func `a wait for Pi to become active that is cancelled throws CancellationError`() async throws {
+-			let activation = AppActivation()
+-			var started = false
+-			var ended = false
+-			var thrown: (any Error)?
+-			let waiting = Task {
+-				started = true
+-				do { try await activation.activated() } catch { thrown = error }
+-				ended = true
+-			}
+-			defer { waiting.cancel() }
+-			try await until("the wait started") { started }
+-			waiting.cancel()
+-			try await until("the wait ended") { ended }
+-			#expect(thrown is CancellationError)
+-		}
+-	}
+-}
+diff --git a/apps/roam-mac/PiKit/Tests/Installation/UpdaterTests.swift b/apps/roam-mac/PiKit/Tests/Installation/UpdaterTests.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Tests/Installation/UpdaterTests.swift
++++ /dev/null
+@@ -1,446 +0,0 @@
+-// The app's updater (Updater.swift), the Sparkle adapter, on bundles of the test's own (UpdaterBundle.swift); its
+-// reminder on a clock the test moves, with a question and an activation the test answers. What each event decides is
+-// UpdateMachineTests'. Not pinned: the gentle reminders, which Sparkle's standard driver shows only from an appcast.
+-
+-import Foundation
+-import Sparkle
+-import Testing
+-
+-@testable import PiKit
+-
+-/// Has Sparkle say that the update of `version` waits, with `install` as its install block; the updater takes it over.
+-@MainActor func ready(_ updater: Updater, _ version: String = "2", _ install: @escaping () -> Void = {}) throws {
+-	let taken = updater.delegate.updater(
+-		updater.sparkle, willInstallUpdateOnQuit: try update(version), immediateInstallationBlock: install)
+-	#expect(taken, "the app offers the update itself")
+-}
+-
+-/// `updater`, started as the app starts it once it stays where it is.
+-@MainActor func started(_ updater: Updater?) throws -> Updater {
+-	let updater = try #require(updater)
+-	updater.start()
+-	return updater
+-}
+-
+-// A test's wait has no deadline of its own: the suite's time limit bounds it.
+-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct UpdaterTests {
+-	@Test(arguments: [nil, ""]) func noFeedMeansNoUpdater(_ feed: String?) async throws {
+-		try await withUpdaterBundle(
+-			feed.map { ["SUFeedURL": $0, "SUPublicEDKey": UpdaterInfo.key] } ?? ["SUPublicEDKey": UpdaterInfo.key]
+-		) {
+-			#expect(Updater(bundle: $0) == nil)
+-		}
+-	}
+-
+-	@Test func anUpdaterStartsOnlyWhenTheAppStartsIt() async throws {
+-		// Started at once, it would check from the disk image before the move.
+-		try await withUpdaterBundle(UpdaterInfo.startable) {
+-			let updater = try #require(Updater(bundle: $0))
+-			#expect(!updater.canCheckForUpdates, "not started")
+-			updater.start()
+-			#expect(updater.canCheckForUpdates, "started")
+-		}
+-	}
+-
+-	@Test func aKeySparkleRefusesLeavesUpdatesUnavailable() async throws {
+-		try await withUpdaterBundle(["SUFeedURL": UpdaterInfo.feed, "SUPublicEDKey": "not a key"]) {
+-			let updater = try started(Updater(bundle: $0))
+-			#expect(updater.state == .unavailable)
+-			#expect(!updater.canCheckForUpdates)
+-		}
+-	}
+-
+-	@Test(arguments: ["https://[", "appcast.xml", "file:///tmp/appcast.xml", "ftp://127.0.0.1/appcast.xml", "https://"])
+-	func aFeedThatIsNoHTTPURLWithAHostLeavesUpdatesUnavailable(_ feed: String) async throws {
+-		// Sparkle takes `https://[` and then never checks, while the app would say nothing was wrong.
+-		try await withUpdaterBundle(["SUFeedURL": feed, "SUPublicEDKey": UpdaterInfo.key]) {
+-			let updater = try started(Updater(bundle: $0))
+-			#expect(updater.state == .unavailable)
+-			#expect(!updater.canCheckForUpdates)
+-		}
+-	}
+-
+-	@Test func theFeedIsTheBundlesNotOneInTheUserDefaults() async throws {
+-		// Sparkle reads a feed left in the user defaults before the Info.plist's.
+-		try await withUpdaterBundle(UpdaterInfo.startable) { bundle in
+-			let defaults = try #require(
+-				UserDefaults(suiteName: bundle.object(forInfoDictionaryKey: "SUDefaultsDomain") as? String))
+-			defaults.set("http://127.0.0.1:9/old-appcast.xml", forKey: "SUFeedURL")
+-			let updater = try started(Updater(bundle: bundle))
+-			#expect(updater.sparkle.feedURL?.absoluteString == UpdaterInfo.feed)
+-		}
+-	}
+-
+-	@Test func restartToUpdateRunsTheInstallBlockAgainAfterACancelledTermination() async throws {
+-		try await withUpdaterBundle(UpdaterInfo.startable) {
+-			let updater = try started(Updater(bundle: $0))
+-			var installs = 0
+-			updater.restartToUpdate()
+-			try ready(updater) { installs += 1 }
+-			#expect(installs == 0, "nothing installs before the person asks")
+-			updater.restartToUpdate()
+-			#expect(installs == 1, "Restart to Update installs")
+-			// Sparkle allows another try after a termination the app cancelled.
+-			updater.restartToUpdate()
+-			#expect(installs == 2, "and again")
+-		}
+-	}
+-
+-	@Test func sparkleDeliversItsEventsToTheUpdater() async throws {
+-		// The other tests call the delegate themselves; here Sparkle calls it, ending a check
+-		// that cannot reach the feed while an update waits.
+-		try await withUpdaterBundle(UpdaterInfo.startable) {
+-			let updater = try started(Updater(bundle: $0))
+-			try ready(updater)
+-			updater.sparkle.checkForUpdatesInBackground()
+-			try await until("the check failed") { updater.canCheckForUpdates }
+-			#expect(updater.state == .noUpdate, "Sparkle's abort reached the updater")
+-		}
+-	}
+-
+-	@Test func theStateFollowsEachUpdaterEvent() async throws {
+-		try await withUpdaterBundle(UpdaterInfo.startable) {
+-			let updater = try started(Updater(bundle: $0))
+-			#expect(updater.state == .noUpdate && updater.canCheckForUpdates, "started")
+-
+-			updater.sparkle.checkForUpdatesInBackground()
+-			#expect(!updater.canCheckForUpdates, "a check under way")
+-			try await until("the check failed") { updater.canCheckForUpdates }
+-
+-			var installs = 0
+-			try ready(updater) { installs += 1 }
+-			#expect(updater.state == .ready, "an update waits")
+-
+-			updater.delegate.updater(updater.sparkle, didAbortWithError: NSError(domain: SUSparkleErrorDomain, code: 1))
+-			#expect(updater.state == .noUpdate, "the update went with its driver")
+-			updater.restartToUpdate()
+-			#expect(installs == 0, "nothing waits to install")
+-		}
+-	}
+-
+-	@Test func theAppsInfoPlistHoldsTheDecidedKeysAndLeavesTheSignedFeedsFailureExpirationAtSparklesDefault() throws {
+-		let url = Checkout.appFolder.appending(path: "App/Info.plist")
+-		let info = try #require(
+-			try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any])
+-		#expect(info["SUFeedURL"] as? String == "$(PI_FEED_URL)")
+-		#expect(info["SUPublicEDKey"] as? String == "$(PI_SPARKLE_PUBLIC_KEY)")
+-		#expect(info["SUScheduledCheckInterval"] as? Int == 14400)
+-		for key in [
+-			"SUEnableAutomaticChecks", "SUAutomaticallyUpdate", "SUVerifyUpdateBeforeExtraction", "SURequireSignedFeed",
+-		] {
+-			#expect(info[key] as? Bool == true, "\(key)")
+-		}
+-		// Owner, 2026-12-08: Sparkle's default (20 days), so a channel that lost its key can still update; setting it
+-		// is a decision, not an edit.
+-		#expect(
+-			info["SUSignedFeedFailureExpirationInterval"] == nil, "the signed feed's failure expiration is Sparkle's")
+-	}
+-}
+-
+-/// An update of `version` as Sparkle hands one across processes (SUAppcastItem's secure coding): besides the empty
+-/// item, the one way to make an item with a version that is not deprecated.
+-@MainActor func update(_ version: String) throws -> SUAppcastItem {
+-	NSKeyedArchiver.setClassName("SUAppcastItem", for: ArchivedUpdate.self)
+-	let data = try NSKeyedArchiver.archivedData(
+-		withRootObject: ArchivedUpdate(version: version), requiringSecureCoding: false)
+-	return try #require(try NSKeyedUnarchiver.unarchivedObject(ofClass: SUAppcastItem.self, from: data))
+-}
+-
+-/// The fields of an update Sparkle needs to decode one (SUAppcastItem.m, `initWithCoder:`).
+-@objc(PiKitTestsArchivedUpdate) private final class ArchivedUpdate: NSObject, NSCoding {
+-	let version: String
+-
+-	init(version: String) {
+-		self.version = version
+-	}
+-
+-	required init?(coder: NSCoder) { nil }
+-
+-	func encode(with coder: NSCoder) {
+-		coder.encode(version, forKey: "versionString")
+-		coder.encode([String: String](), forKey: "propertiesDictionary")
+-		coder.encode(URL(string: "https://dl.earendil.com/pi-roam-mac-dev/test/Pi-Roam-Dev.dmg")!, forKey: "fileURL")
+-		coder.encode("application", forKey: "SUAppcastItemInstallationType")
+-	}
+-}
+-
+-/// The question the reminder asks, answered by the test: at once with `answer`, else when the test calls `answer(_:)`;
+-/// a withdrawal answers Later, unless `withdrawalAnswers` is off (a question whose answer comes after all).
+-@MainActor final class TestQuestion: ReminderQuestion {
+-	var answer: ReminderAnswer?
+-	var withdrawalAnswers = true
+-	private(set) var asked = 0
+-	private(set) var withdrawn = 0
+-	/// The questions asked and not answered yet.
+-	private var open: [@MainActor (ReminderAnswer) -> Void] = []
+-
+-	init(answer: ReminderAnswer? = nil) {
+-		self.answer = answer
+-	}
+-
+-	func ask(_ answered: @escaping @MainActor (ReminderAnswer) -> Void) {
+-		asked += 1
+-		if let answer { answered(answer) } else { open.append(answered) }
+-	}
+-
+-	func withdraw() {
+-		withdrawn += 1
+-		if withdrawalAnswers { answer(.later) }
+-	}
+-
+-	/// Answers the questions asked and not answered yet.
+-	func answer(_ answer: ReminderAnswer) {
+-		let questions = open
+-		open = []
+-		for answered in questions { answered(answer) }
+-	}
+-}
+-
+-/// Pi's activation as the test makes it: active or not, activated and left when the test says.
+-@MainActor final class TestActivation: Activation {
+-	private(set) var isActive: Bool
+-	private var waiting: [(id: UUID, activated: CheckedContinuation<Void, any Error>)] = []
+-	/// How many wait for Pi to become active.
+-	var waits: Int { waiting.count }
+-
+-	init(active: Bool) {
+-		isActive = active
+-	}
+-
+-	func activated() async throws {
+-		let id = UUID()
+-		try await withTaskCancellationHandler {
+-			try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
+-		} onCancel: {
+-			Task { @MainActor in self.cancel(id) }
+-		}
+-	}
+-
+-	/// Makes Pi the active app.
+-	func activate() {
+-		isActive = true
+-		let activated = waiting
+-		waiting = []
+-		for wait in activated { wait.activated.resume() }
+-	}
+-
+-	/// Makes another app the active one.
+-	func deactivate() {
+-		isActive = false
+-	}
+-
+-	private func cancel(_ id: UUID) {
+-		guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+-		waiting.remove(at: index).activated.resume(throwing: CancellationError())
+-	}
+-}
+-
+-/// The reminder after an update waited a week (Sparkle's impatient interval), on a clock the test moves, with the
+-/// answers the test gives, asked once Pi is the active app.
+-@Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct UpdaterReminderTests {
+-	private let clock = ManualClock()
+-	private static let week = Duration.seconds(7 * 24 * 60 * 60)
+-
+-	/// An updater of a bundle as UpdaterTests makes them, with `info` over its Info.plist, asked through `question`
+-	/// once `activation` says Pi is active, given to `body`.
+-	private func updater(
+-		_ question: TestQuestion, info: [String: Any] = [:], activation: TestActivation = TestActivation(active: true),
+-		_ body: (Updater) async throws -> Void
+-	) async throws {
+-		try await withUpdaterBundle(UpdaterInfo.startable.merging(info) { $1 }) {
+-			try await body(try started(Updater(bundle: $0, clock: clock, question: question, activation: activation)))
+-		}
+-	}
+-
+-	/// Has Sparkle say that the update driver ended with an error.
+-	private func abort(_ updater: Updater) {
+-		updater.delegate.updater(updater.sparkle, didAbortWithError: NSError(domain: SUSparkleErrorDomain, code: 1))
+-	}
+-
+-	/// Waits until `reminder` ended.
+-	private func ended(_ reminder: Task<Void, Never>?) async throws {
+-		let ending = Task { await reminder?.value }
+-		var done = false
+-		Task {
+-			await ending.value
+-			done = true
+-		}
+-		try await until("the reminder ended") { done }
+-	}
+-
+-	/// Has Sparkle say that the update of `version` waits, and waits until its reminder sleeps.
+-	private func waits(
+-		_ updater: Updater, _ version: String = "2", _ install: @escaping () -> Void = {}
+-	) async throws {
+-		try ready(updater, version, install)
+-		try await until("the reminder sleeps") { clock.sleeping == 1 }
+-	}
+-
+-	@Test func aWaitingUpdateIsAskedAboutOnceAWeekHasPassedAlsoWhenSparkleSaysItAgain() async throws {
+-		let question = TestQuestion(answer: .later)
+-		try await updater(question) { updater in
+-			try await waits(updater)
+-			clock.advance(by: .seconds(3 * 24 * 60 * 60))
+-			// The same update again (Sparkle hands it with a new install block): its week counts from the first.
+-			try ready(updater)
+-			clock.advance(by: Self.week - .seconds(3 * 24 * 60 * 60 + 1))
+-			#expect(clock.sleeping == 1, "not before the week, one reminder")
+-			clock.advance(by: .seconds(1))
+-			try await until("asked") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func theWeekCountsFromTheReadyEvent() async throws {
+-		// Counted from when the reminder's task first ran, a week that passed before (the Mac asleep) would count for
+-		// nothing.
+-		let question = TestQuestion(answer: .later)
+-		try await updater(question) { updater in
+-			try ready(updater)
+-			clock.advance(by: Self.week)
+-			try await until("asked") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func theWaitIsSparklesImpatientInterval() async throws {
+-		// A week written out would pass every other test.
+-		let question = TestQuestion(answer: .later)
+-		try await updater(question, info: ["SUScheduledImpatientCheckInterval": 2 * 24 * 60 * 60]) { updater in
+-			try await waits(updater)
+-			clock.advance(by: .seconds(2 * 24 * 60 * 60))
+-			try await until("asked after two days") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func anAbortEndsTheAsking() async throws {
+-		let question = TestQuestion(answer: .later)
+-		try await updater(question) { updater in
+-			try await waits(updater)
+-			abort(updater)
+-			try await until("the reminder ended") { clock.sleeping == 0 }
+-			clock.advance(by: Self.week)
+-			#expect(question.asked == 0)
+-		}
+-	}
+-
+-	@Test func theQuestionWaitsUntilPiIsTheActiveApp() async throws {
+-		// Owner, 2026-12-08: never over another app's windows.
+-		let question = TestQuestion(answer: .later)
+-		let activation = TestActivation(active: false)
+-		try await updater(question, activation: activation) { updater in
+-			try await waits(updater)
+-			clock.advance(by: Self.week)
+-			try await until("waiting for Pi") { activation.waits == 1 }
+-			#expect(question.asked == 0, "not while another app is active")
+-			activation.activate()
+-			try await until("asked once Pi is active") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func anUpdateReplacedWhileWaitingForPiIsAskedAboutAfterItsOwnWeek() async throws {
+-		let question = TestQuestion(answer: .later)
+-		let activation = TestActivation(active: false)
+-		try await updater(question, activation: activation) { updater in
+-			try await waits(updater)
+-			let first = updater.reminder
+-			clock.advance(by: Self.week)
+-			try await until("waiting for Pi") { activation.waits == 1 }
+-			abort(updater)
+-			try await waits(updater, "3")
+-			try await ended(first)
+-			activation.activate()
+-			#expect(question.asked == 0, "the first update's question is gone")
+-			clock.advance(by: Self.week)
+-			try await until("the second update asked about after its week") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func piLeftAgainBeforeTheQuestionIsAskedWaitsAgain() async throws {
+-		// Activated, then another app active, before the reminder's task ran.
+-		let question = TestQuestion(answer: .later)
+-		let activation = TestActivation(active: false)
+-		try await updater(question, activation: activation) { updater in
+-			try await waits(updater)
+-			clock.advance(by: Self.week)
+-			try await until("waiting for Pi") { activation.waits == 1 }
+-			activation.activate()
+-			activation.deactivate()
+-			try await until("waiting for Pi again") { activation.waits == 1 }
+-			#expect(question.asked == 0, "not while another app is active")
+-			activation.activate()
+-			try await until("asked once Pi is active") { question.asked == 1 }
+-		}
+-	}
+-
+-	@Test func anotherUpdateReplacesTheWaitingOneAndItsQuestion() async throws {
+-		// A different update, with no abort before it, while the question is open.
+-		let question = TestQuestion()
+-		question.withdrawalAnswers = false
+-		var installs: [String] = []
+-		try await updater(question) { updater in
+-			try await waits(updater, "2") { installs.append("2") }
+-			clock.advance(by: Self.week)
+-			try await until("asked") { question.asked == 1 }
+-			try ready(updater, "3") { installs.append("3") }
+-			#expect(question.withdrawn == 1, "the first update's question is taken back")
+-			question.answer(.restart)
+-			#expect(installs.isEmpty, "its answer installs nothing")
+-			try await until("the second update's reminder waits") { clock.sleeping == 1 }
+-			clock.advance(by: Self.week - .seconds(1))
+-			#expect(clock.sleeping == 1, "its own week")
+-			clock.advance(by: .seconds(1))
+-			try await until("asked about the second") { question.asked == 2 }
+-		}
+-	}
+-
+-	@Test func laterCountsFromTheAnswerNotFromTheQuestion() async throws {
+-		// Three days with the question open.
+-		let question = TestQuestion()
+-		try await updater(question) { updater in
+-			try await waits(updater)
+-			clock.advance(by: Self.week)
+-			try await until("asked") { question.asked == 1 }
+-			clock.advance(by: .seconds(3 * 24 * 60 * 60))
+-			question.answer(.later)
+-			try await until("sleeping again") { clock.sleeping == 1 }
+-			clock.advance(by: Self.week - .seconds(1))
+-			#expect(clock.sleeping == 1, "a week from the answer")
+-			clock.advance(by: .seconds(1))
+-			try await until("asked again") { question.asked == 2 }
+-		}
+-	}
+-
+-	@Test func `the next reminder counts from the answer, also when the install takes time`() async throws {
+-		// The install block moves the clock on: the next reminder's time was taken from the answer, before it ran.
+-		let question = TestQuestion(answer: .restart)
+-		let installTime = Duration.seconds(3 * 24 * 60 * 60)
+-		var installs = 0
+-		try await updater(question) { updater in
+-			try await waits(updater) {
+-				installs += 1
+-				clock.advance(by: installTime)
+-			}
+-			clock.advance(by: Self.week)
+-			try await until("installed, and the next reminder sleeps") { installs == 1 && clock.sleeping == 1 }
+-			clock.advance(by: Self.week - installTime - .seconds(1))
+-			#expect(clock.sleeping == 1, "not before a week from the answer")
+-			clock.advance(by: .seconds(1))
+-			try await until("asked again a week after the answer") { question.asked == 2 }
+-		}
+-	}
+-
+-	@Test func `an abort the install sets off leaves no reminder`() async throws {
+-		let question = TestQuestion(answer: .restart)
+-		var installs = 0
+-		try await updater(question) { updater in
+-			try await waits(updater) { [weak updater] in
+-				installs += 1
+-				if let updater { abort(updater) }
+-			}
+-			clock.advance(by: Self.week)
+-			try await until("installed") { installs == 1 }
+-			#expect(updater.state == .noUpdate)
+-			#expect(updater.reminder == nil, "no reminder after the abort")
+-			try await until("no reminder sleeps") { clock.sleeping == 0 }
+-		}
+-	}
+-}
+diff --git a/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift b/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift
+new file mode 100644
+--- /dev/null
++++ b/apps/roam-mac/PiKit/Tests/Page/PageProxyTests.swift
+@@ -0,0 +1,45 @@
++import Network
++import Testing
++import WebKit
++
++@testable import PiKit
++
++/// The proxy a page's requests go through (PageProxy.swift).
++struct PageProxyTests {
++	@Test func noneWithoutAVariable() {
++		#expect(PageProxy.configurations([:]).isEmpty)
++		#expect(PageProxy.configurations(["HTTPS_PROXY": ""]).isEmpty)
++	}
++
++	@Test func theVariablesProxyWithoutFailover() throws {
++		let environment = ["HTTPS_PROXY": "http://127.0.0.1:47103"]
++		#expect(PageProxy.endpoint(environment) == .hostPort(host: "127.0.0.1", port: 47103))
++		let proxy = try #require(PageProxy.configurations(environment).first)
++		#expect(proxy.allowFailover == false)
++		// Not `excludedDomains`: macOS 26.5 reads it back empty, though the page still reaches this Mac directly.
++	}
++
++	@Test @MainActor func noFrameHasPeerConnections() async throws {
++		var configuration = WebPage.Configuration()
++		configuration.websiteDataStore = .nonPersistent()
++		PageProxy.withoutPeerConnections(configuration.userContentController)
++		let page = WebPage(configuration: configuration)
++		let url = try #require(URL(string: "http://127.0.0.1:8789"))
++		let html = """
++			<iframe sandbox='allow-scripts'
++				srcdoc="<script>parent.postMessage(typeof RTCPeerConnection, '*')</script>"></iframe>
++			<script>addEventListener('message', (event) => { window.framed = event.data })</script>
++			"""
++		for try await _ in page.load(simulatedRequest: URLRequest(url: url), responseHTML: html) {}
++		#expect(try await page.callJavaScript("return typeof RTCPeerConnection") as? String == "undefined")
++		try await until("the frame's answer") {
++			try await page.callJavaScript("return window.framed") as? String == "undefined"
++		}
++	}
++
++	@Test func anUnusableProxyBlocks() {
++		for text in ["nonsense", "http://127.0.0.1", "socks5://127.0.0.1:1080"] {
++			#expect(PageProxy.endpoint(["HTTPS_PROXY": text]) == .hostPort(host: "127.0.0.1", port: 1))
++		}
++	}
++}
+diff --git a/apps/roam-mac/PiKit/Tests/PiAppDelegateTests.swift b/apps/roam-mac/PiKit/Tests/PiAppDelegateTests.swift
+--- a/apps/roam-mac/PiKit/Tests/PiAppDelegateTests.swift
++++ b/apps/roam-mac/PiKit/Tests/PiAppDelegateTests.swift
+@@ -1,8 +1,7 @@
+-// The launch's steps (PiAppDelegate.swift), with the move's alerts, relaunch and quit answered by the test, an updater
+-// of a bundle of the test's own, a Pi with no payload in a folder of the test's and a directory of a stand-in source:
+-// from a writable volume the updater starts, then the Pi, nothing offered, and with no updater only the Pi; from a
+-// read-only one the person is asked first, and Not Now, a move that fails and a relaunch that fails start the Pi but
+-// never the updater; the directory loads once the Pi's start was asked; a move that relaunches quits, starting
++// The launch's steps (PiAppDelegate.swift), with the move's alerts, relaunch and quit answered by the test, a Pi
++// with no payload in a folder of the test's and a directory of a stand-in source: from a writable volume the Pi starts,
++// nothing offered; from a read-only one the person is asked first, and Not Now, a move that fails and a relaunch that
++// fails start the Pi; the directory loads once the Pi's start was asked; a move that relaunches quits, starting
+ // nothing and loading nothing. The Dock's menu lists the directory's Pis, and its opening refreshes the directory. The
+ // default Pi's coming up reads its Radius sign-in for the menu bar item, before any menu opens.
+ 
+@@ -15,24 +14,23 @@
+ @Suite(.serialized, .timeLimit(.minutes(1))) @MainActor struct PiAppDelegateTests {
+ 	/// How the launch goes.
+ 	enum Launch: String, CaseIterable {
+-		case writable, writableWithoutUpdater, declined, moveFailed, relaunchFailed, moved
++		case writable, declined, moveFailed, relaunchFailed, moved
+ 
+ 		/// Whether the app runs from a read-only volume.
+ 		var readOnly: Bool {
+ 			switch self {
+-			case .writable, .writableWithoutUpdater: false
++			case .writable: false
+ 			case .declined, .moveFailed, .relaunchFailed, .moved: true
+ 			}
+ 		}
+ 
+-		/// What happens, in order: the move's actions, and the Pi's start with the updater as it was then.
++		/// What happens, in order: the move's actions, and the Pi's start.
+ 		var happens: [String] {
+ 			switch self {
+-			case .writable: ["Pi started, updater started"]
+-			case .writableWithoutUpdater: ["Pi started, no updater"]
+-			case .declined: ["offered", "Pi started, updater not started"]
+-			case .moveFailed: ["offered", "told", "Pi started, updater not started"]
+-			case .relaunchFailed: ["offered", "relaunched", "told", "Pi started, updater not started"]
++			case .writable: ["Pi started"]
++			case .declined: ["offered", "Pi started"]
++			case .moveFailed: ["offered", "told", "Pi started"]
++			case .relaunchFailed: ["offered", "relaunched", "told", "Pi started"]
+ 			case .moved: ["offered", "relaunched", "quit"]
+ 			}
+ 		}
+@@ -41,13 +39,8 @@
+ 	/// A move that is refused.
+ 	private struct Refused: Error {}
+ 
+-	/// The updater of `bundle`, which has a feed.
+-	private static func updater(of bundle: Bundle) throws -> Updater {
+-		try #require(Updater(bundle: bundle))
+-	}
+-
+ 	@Test(arguments: Launch.allCases)
+-	func `the updater starts only where the app stays unasked, before the Pi, and nothing starts once the app moved`(
++	func `the Pi starts wherever the app stays, and nothing starts once the app moved`(
+ 		launch: Launch
+ 	) async throws {
+ 		let folder = FileManager.default.temporaryDirectory.appending(path: "launch-\(UUID().uuidString)")
+@@ -57,60 +50,51 @@
+ 		let applications = folder.appending(path: "Applications", directoryHint: .isDirectory)
+ 		try FileManager.default.createDirectory(at: app.appending(path: "Contents"), withIntermediateDirectories: true)
+ 		try FileManager.default.createDirectory(at: applications, withIntermediateDirectories: true)
+-		try await withUpdaterBundle(UpdaterInfo.startable) { bundle in
+-			var happened: [String] = []
+-			let updater: Updater? =
+-				switch launch {
+-				case .writableWithoutUpdater: nil
+-				case .writable, .declined, .moveFailed, .relaunchFailed, .moved: try Self.updater(of: bundle)
+-				}
+-			let move = AppMove(
+-				actions: AppMove.Actions(
+-					offer: {
+-						happened.append("offered")
+-						return launch != .declined
+-					},
+-					tellFailed: { _ in happened.append("told") },
+-					relaunch: { _, _ in
+-						happened.append("relaunched")
+-						if launch == .relaunchFailed { throw Refused() }
+-					},
+-					quit: { happened.append("quit") }),
+-				folder: {
+-					if launch == .moveFailed { throw Refused() }
+-					return applications
+-				})
+-			let copies = RuntimeCopies(root: folder.appending(path: "copies", directoryHint: .isDirectory))
+-			let choices = TestDefaults()
+-			defer { choices.done() }
+-			let localPis = LocalPis(defaults: choices.defaults) {
+-				LocalPi(name: $0, dataDirectory: folder, payload: nil, copies: copies)
+-			}
+-			let localPi = localPis.defaultPi
+-			let source = StandInSource()
+-			let directory = PiDirectory(sources: [source])
+-			let defaults = TestDefaults()
+-			defer { defaults.done() }
+-			let follower = localPi.follow { _ in
+-				guard !happened.contains(where: { $0.hasPrefix("Pi started") }) else { return }
+-				let started = updater.map { $0.canCheckForUpdates ? "updater started" : "updater not started" }
+-				happened.append("Pi started, \(started ?? "no updater")")
+-			}
+-			defer { localPi.unfollow(follower) }
+-			let delegate = PiAppDelegate.standIn(
+-				localPis: localPis, directory: directory, appMove: move, updater: updater, defaults: defaults.defaults)
+-			delegate.launch(app, readOnly: launch.readOnly)
+-			try await until("the launch's steps ended") {
+-				happened.last.map { $0.hasPrefix("Pi") || $0 == "quit" } == true
+-			}
+-			#expect(happened == launch.happens)
+-			if launch == .moved {
+-				#expect(directory.machine.phase == .waiting, "nothing loads")
+-			} else {
+-				#expect(directory.machine.phase != .waiting, "the directory loads")
+-				try await until("the first refresh ended") { source.ended >= 1 }
+-			}
+-			#expect((updater?.canCheckForUpdates ?? false) == (launch == .writable), "the updater started")
++		var happened: [String] = []
++		let move = AppMove(
++			actions: AppMove.Actions(
++				offer: {
++					happened.append("offered")
++					return launch != .declined
++				},
++				tellFailed: { _ in happened.append("told") },
++				relaunch: { _, _ in
++					happened.append("relaunched")
++					if launch == .relaunchFailed { throw Refused() }
++				},
++				quit: { happened.append("quit") }),
++			folder: {
++				if launch == .moveFailed { throw Refused() }
++				return applications
++			})
++		let copies = RuntimeCopies(root: folder.appending(path: "copies", directoryHint: .isDirectory))
++		let choices = TestDefaults()
++		defer { choices.done() }
++		let localPis = LocalPis(defaults: choices.defaults) {
++			LocalPi(name: $0, dataDirectory: folder, payload: nil, copies: copies)
++		}
++		let localPi = localPis.defaultPi
++		let source = StandInSource()
++		let directory = PiDirectory(sources: [source])
++		let defaults = TestDefaults()
++		defer { defaults.done() }
++		let follower = localPi.follow { _ in
++			guard !happened.contains(where: { $0.hasPrefix("Pi started") }) else { return }
++			happened.append("Pi started")
++		}
++		defer { localPi.unfollow(follower) }
++		let delegate = PiAppDelegate.standIn(
++			localPis: localPis, directory: directory, appMove: move, defaults: defaults.defaults)
++		delegate.launch(app, readOnly: launch.readOnly)
++		try await until("the launch's steps ended") {
++			happened.last.map { $0.hasPrefix("Pi") || $0 == "quit" } == true
++		}
++		#expect(happened == launch.happens)
++		if launch == .moved {
++			#expect(directory.machine.phase == .waiting, "nothing loads")
++		} else {
++			#expect(directory.machine.phase != .waiting, "the directory loads")
++			try await until("the first refresh ended") { source.ended >= 1 }
+ 		}
+ 	}
+ 
+@@ -130,7 +114,7 @@
+ 		let defaults = TestDefaults()
+ 		defer { defaults.done() }
+ 		let delegate = PiAppDelegate.standIn(
+-			localPis: localPis, directory: PiDirectory(sources: []), appMove: AppMove(), updater: nil,
++			localPis: localPis, directory: PiDirectory(sources: []), appMove: AppMove(),
+ 			defaults: defaults.defaults)
+ 		localPis.defaultPi.startAsked()
+ 		try await until("read") {
+@@ -154,7 +138,7 @@
+ 		let defaults = TestDefaults()
+ 		defer { defaults.done() }
+ 		let delegate = PiAppDelegate.standIn(
+-			localPis: localPis, directory: directory, appMove: AppMove(), updater: nil, defaults: defaults.defaults)
++			localPis: localPis, directory: directory, appMove: AppMove(), defaults: defaults.defaults)
+ 		let menu = try #require(delegate.applicationDockMenu(NSApplication.shared))
+ 		try await until("the menu lists the Pis and the directory refreshed") {
+ 			menu.update()
+diff --git a/apps/roam-mac/PiKit/Tests/Support/StandInBackground.swift b/apps/roam-mac/PiKit/Tests/Support/StandInBackground.swift
+--- a/apps/roam-mac/PiKit/Tests/Support/StandInBackground.swift
++++ b/apps/roam-mac/PiKit/Tests/Support/StandInBackground.swift
+@@ -92,18 +92,18 @@
+ }
+ 
+ extension PiAppDelegate {
+-	/// A delegate of the starts, directory, move and updater given, its background running stand-in actions.
++	/// A delegate of the starts, directory and move given, its background running stand-in actions.
+ 	///
+ 	/// The background runs the actions of `background` and keeps its choices in `defaults`; the Radius account asks the
+ 	/// default Pi's channel, and is never asked to sign out; the link opener takes the tests' deep links
+ 	/// (`StandInLinkActions.scheme`).
+ 	static func standIn(
+-		localPis: LocalPis, directory: PiDirectory, appMove: AppMove, updater: Updater?,
++		localPis: LocalPis, directory: PiDirectory, appMove: AppMove,
+ 		background: StandInBackground = StandInBackground(), defaults: UserDefaults
+ 	) -> PiAppDelegate {
+ 		let background = Background(actions: background.actions, defaults: defaults)
+ 		return PiAppDelegate(
+-			localPis: localPis, directory: directory, appMove: appMove, updater: updater, background: background,
++			localPis: localPis, directory: directory, appMove: appMove, background: background,
+ 			radiusAccount: RadiusAccountSignIn(channel: localPis.defaultPi.channel, confirmSignOut: { _ in }),
+ 			windowOpener: WindowOpener(), windows: OpenWindows(),
+ 			linkOpener: LinkOpener(
+diff --git a/apps/roam-mac/PiKit/Tests/Support/UpdaterBundle.swift b/apps/roam-mac/PiKit/Tests/Support/UpdaterBundle.swift
+deleted file mode 100644
+--- a/apps/roam-mac/PiKit/Tests/Support/UpdaterBundle.swift
++++ /dev/null
+@@ -1,45 +0,0 @@
+-// A bundle the updater can be made of, as the app's (UpdaterTests.swift, PiAppDelegateTests.swift).
+-
+-import Foundation
+-import Testing
+-
+-/// What makes a bundle's updater start: a feed and a key it takes.
+-enum UpdaterInfo {
+-	/// A key Sparkle takes: 32 bytes in base64, the size of an EdDSA public key.
+-	static let key = Data(repeating: 7, count: 32).base64EncodedString()
+-	/// A feed nothing answers: a check fails at once, with no network.
+-	static let feed = "http://127.0.0.1:9/appcast.xml"
+-	/// The feed and the key, as Info.plist keys.
+-	static var startable: [String: Any] { ["SUFeedURL": feed, "SUPublicEDKey": key] }
+-}
+-
+-/// A bundle with `info` added to an Info.plist as the app's (an identifier of its own, a version), given to `body`.
+-///
+-/// Sparkle keeps its defaults for it in the bundle's own folder (`SUDefaultsDomain`, a plist's path), not in the
+-/// person's preferences, and probes its installer by the bundle's identifier: so no two fixtures share either, also
+-/// across test processes. After `body`, also after a failure, the updater's start is let finish (it writes its
+-/// defaults on the main queue's next turn, SPUUpdater.m, `startUpdater:`) and the defaults are written out before the
+-/// folder is removed: no write comes after to make it again.
+-@MainActor func withUpdaterBundle(_ info: [String: Any], _ body: (Bundle) async throws -> Void) async throws {
+-	let id = UUID().uuidString
+-	let folder = FileManager.default.temporaryDirectory.appending(
+-		path: "updater-test-\(id)", directoryHint: .isDirectory)
+-	let contents = folder.appending(path: "Pi Roam.app/Contents", directoryHint: .isDirectory)
+-	let defaults = folder.appending(path: "defaults").path
+-	try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+-	defer { try? FileManager.default.removeItem(at: folder) }
+-	let plist: [String: Any] = [
+-		"CFBundleIdentifier": "com.earendil.pi-roam.dev.updater-test.\(id)", "CFBundleName": "Pi Roam",
+-		"CFBundlePackageType": "APPL",
+-		"CFBundleVersion": "1", "CFBundleShortVersionString": "0.1", "SUDefaultsDomain": defaults,
+-		// No scheduled check while the test runs: each check is the test's.
+-		"SUEnableAutomaticChecks": false,
+-	].merging(info) { $1 }
+-	try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+-		.write(to: contents.appending(path: "Info.plist"))
+-	var failure: (any Error)?
+-	do { try await body(try #require(Bundle(url: contents.deletingLastPathComponent()))) } catch { failure = error }
+-	await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+-	CFPreferencesAppSynchronize(defaults as CFString)
+-	if let failure { throw failure }
+-}
+diff --git a/apps/roam-mac/PiKit/Tests/Window/MenuBarItemTests.swift b/apps/roam-mac/PiKit/Tests/Window/MenuBarItemTests.swift
+--- a/apps/roam-mac/PiKit/Tests/Window/MenuBarItemTests.swift
++++ b/apps/roam-mac/PiKit/Tests/Window/MenuBarItemTests.swift
+@@ -59,7 +59,7 @@
+ 			let background = Background(actions: StandInBackground().actions, defaults: defaults.defaults)
+ 			let models = MenuBarItem.Models(
+ 				directory: PiDirectory(sources: [thisMac, account], localPis: localPis), localPis: localPis,
+-				background: background, radius: radius, account: account, updater: nil)
++				background: background, radius: radius, account: account)
+ 			return MenuBarItem(
+ 				models: models, open: { opened.pis.append(($0, $1)) }, signIn: { opened.signIns.append($0) })
+ 		}
+diff --git a/apps/roam-mac/README.md b/apps/roam-mac/README.md
+--- a/apps/roam-mac/README.md
++++ b/apps/roam-mac/README.md
+@@ -152,7 +152,8 @@
+ scripts/package-app.sh                 # build/Pi Roam Dev.app as it ships: build, payload, unsigned app, signed, smoke test
+ scripts/dmg.sh "build/Pi Roam Dev.app"  # build/dist/Pi-Roam-Dev.dmg of the signed app (volume "Pi Roam Dev"), at most 150 MB
+ PI_VARIANT=public scripts/package-app.sh   # build/Pi Roam.app, the public variant (dmg.sh: build/dist/Pi-Roam.dmg)
+-scripts/nightly-daemons.sh ../../packages/env  # the nightly's pi-env daemons into packages/env/bin, which package-app.sh needs
++scripts/source-daemons.sh ../../packages/env   # this Mac's pi-env daemon built from these sources, then PI_LOCAL_DAEMONS=1 for the scripts above
++scripts/nightly-daemons.sh ../../packages/env  # or the nightly's prebuilt daemons for every system, from dl.earendil.com
+ ```
+ 
+ It needs the checkout installed (at the root: `npm ci --ignore-scripts`, then `npm run hydrate:model-data`), Node 26 on
+@@ -183,9 +184,7 @@
+ (`App/Pi.entitlements`) are the camera and the microphone, which the hardened runtime refuses without them, and Apple
+ events, contacts, calendars (and reminders), photos and location, for the programs the agents run in the Pi's shell, which
+ the system attributes to the app (their usage strings are in `Config/App.xcconfig`); Node's
+-(`scripts/pins/node.entitlements`) are V8's JIT. Notarizing and stapling are CI's (ERNDL-1089). A release also needs the
+-update channel in the environment, `PI_FEED_URL` and `PI_SPARKLE_PUBLIC_KEY`, for the build, which puts them into the
+-app, and for the signature, which checks them ("Updates").
++(`scripts/pins/node.entitlements`) are V8's JIT. Notarizing and stapling are CI's (ERNDL-1089).
+ 
+ The app carries its own Node and this commit's Pi Roam (ERNDL-1375) in `Contents/Resources/runtime/`. `package-app.sh`
+ builds this commit's Pi Roam, then runs four scripts, one per step of CI's jobs (ERNDL-1089), then the `PackagedApp`
+@@ -201,14 +200,12 @@
+   piece's `node_modules` (Pi Roam, its dependencies, esbuild) with its links replaced by what they name, every pi-env
+   piece's daemon and the Node piece's esbuild; and `build.json`, which build this is.
+ - `scripts/build-app.sh` makes the Release app of the variant `PI_VARIANT` names (dev by default, "Variants"), in
+-  derived data of that variant's own (`build/dd-<variant>`), without signing it and puts the payload in. `PI_FEED_URL`
+-  and `PI_SPARKLE_PUBLIC_KEY` in the environment, the update channel's appcast and EdDSA public key, go into its
+-  `Info.plist`: both, or neither for an app with no updater; one alone fails the build. Its `CFBundleVersion` is the
+-  commit's committer time in UTC to the minute (`202612100214`), which Sparkle orders builds by; its short version, the
++  derived data of that variant's own (`build/dd-<variant>`), without signing it and puts the payload in. Its `CFBundleVersion` is the
++  commit's committer time in UTC to the minute (`202612100214`); its short version, the
+   one people read, Pi Roam's (`apps/roam/package.json`'s `version`, `1.10.0`), which each of its releases raises.
+ - `scripts/sign-app.sh <app>` signs under the release's signing policy. Before the first signature it checks the app
+-  against ordinary packaging mistakes: no special file, no link leaving its folder, the update policy, the bundle id,
+-  the pinned Node, and native code (Mach-O, ELF, PE) only where it belongs (the app's executable, Sparkle, the payload's
++  against ordinary packaging mistakes: no special file, no link leaving its folder, no updater, the bundle id,
++  the pinned Node, and native code (Mach-O, ELF, PE) only where it belongs (the app's executable, the payload's
+   code of `scripts/pins/payload-code.txt`, pi-env's daemons for the other systems). Then it signs from the innermost
+   code outwards, writing the payload's `MANIFEST` (each file's sha256 and size) before it seals the app, and checks
+   each signature it made. Its header lists every check and step.
+@@ -486,52 +483,14 @@
+ 
+ ## Updates
+ 
+-A packaged build with a feed updates itself through Sparkle 2.10.1 (ERNDL-1383; the macOS part of the Updater is
+-ERNDL-1218). It checks the channel's signed appcast (`https://dl.earendil.com/<dl app>/<channel>/appcast.xml`, the
+-variant's app and channel, ERNDL-1608) every 4 hours and at launch when the last check is older, and downloads in the
+-background. The updater starts once the app stays where it is: after the move to Applications was offered (not from the
+-read-only disk image, where Sparkle cannot replace the app, yet a failed check counts as its last).
+-
+-- **Check for Updates…** follows **About Pi Roam** in the app menu, and is in the menu bar item's menu too (both places:
+-  the item may be hidden; from there the app comes forward first, so Sparkle's window is not behind another app's).
+-  While a downloaded update waits, **Restart to Update**, in both menus, installs it and opens Pi Roam again; Sparkle
+-  checks no more until then.
+-- **Quit** installs a waiting update too, but does not open Pi Roam again; the Pi server runs on, on the old
+-  version (below).
+-- **The Pi server after an update:** Sparkle replaces the app and leaves the Pi running from the runtime copy before it,
+-  so a session is never cut off unasked. When the relaunched app finds a running Pi, the default one or any other the
+-  directory of Pis lists, it compares builds: the program of the server's process (`proc_pidpath`; so a server of any
+-  earlier version is told) lies in one of the app's copies, whose `build.json` says when its commit was made. Older than
+-  the bundle's, the Pi is `outdated`: the app asks once per launch, for all of them, "Restart Pi to finish updating?",
+-  **Restart Now** or **Later** (`ServerUpdate.swift`), and both menus have **Restart Pi to Update** while one is. A
+-  restart is the new copy's `pi-roam restart --replacing <the server's pid>`, once the copy is made and its Node ran,
+-  and only if an older build still runs then; one that fails and leaves the old server running leaves the Pi outdated,
+-  its reason in the app's log. Never offered for a Pi Roam the app did not start (the command-line install, a checkout),
+-  nor to an older build. Waiting for running commands, the backup and the rollback are ERNDL-1385's.
+-- **The reminder:** an update that has waited a week (Sparkle's impatient interval, counted from the moment it became
+-  ready) brings an alert, "An update is ready. Restart Pi Roam to update?", with **Restart to Update** (Return) and
+-  **Later** (Escape), only while Pi Roam is the active app, never over another app's windows and with no Dock bounce;
+-  again a week after each answer, counted from the moment it was given (owner, 2026-12-08). The alert blocks nothing:
+-  it is a window of its own over Pi Roam's windows, no modal session, hidden while another app is active, and it goes
+-  away, or is never shown, if its update does. Another update replaces the waiting one, its question too, and gets its
+-  own week. The week counts while the app runs: Sparkle's installer installs the update whenever the app ends, so no
+-  update waits across a launch.
+-- **An installed app keeps its name:** an update installs the new build where the app is, under the name it has there
+-  (Sparkle finds the app in the update by its bundle id, `Autoupdate/SUInstaller.m`), also one the person renamed.
+-  Sparkle's renaming of an installed app (`SPARKLE_NORMALIZE_INSTALLED_APPLICATION_NAME`) is a setting of Sparkle's
+-  own build, off in the framework the app embeds, with no Info.plist key. The app's menu bar name is the build's all the
+-  same; the Finder shows the file's name.
+-- **Settings:** Sparkle's keys in `App/Info.plist`. The feed and the key come from the build (`PI_FEED_URL` and
+-  `PI_SPARKLE_PUBLIC_KEY`, Xcode build settings), so a Debug build, or a package built without them, has no updater and
+-  no such menu items; a feed that is no http(s) URL with a host, or a key Sparkle refuses, leaves the updater
+-  `unavailable`. The feed is always the build's, never one in the user defaults. A release is signed only with the
+-  channel's feed and key, and these keys as they are (`scripts/sign-app.sh`).
+-- **A deliberate exception:** `SUSignedFeedFailureExpirationInterval` is left at Sparkle's default, 20 days (owner,
+-  2026-12-08). A channel that loses its key can still update after 20 days of failed feed signatures, through a
+-  Developer ID-signed DMG carrying a new key. Someone controlling the feed's host that long can show unsigned feed
+-  metadata, but cannot install anything that fails the archive's own signature checks. A test pins the key unset, so
+-  setting it is a decision.
+-- Sparkle's XPC services ship signed and turned off: the app is not sandboxed.
++This copy has no updater: Sparkle, its keys in `App/Info.plist` and the menu items are taken out, so the app never checks
++for, downloads or installs a new build. Build and replace it yourself. What is left is the restart of a Pi server that
++still runs from an older build than the app's: the app asks once per launch, "Restart Pi to finish updating?"
++(`ServerUpdate.swift`), and both menus have **Restart Pi to Update** while one is.
++
++The scripts that publish releases (`appcast.sh`, `publish-app.sh`, `release-keys.sh`, `sparkle-tools.sh`, `contents.sh`)
++and `scripts/test/` are left as they were. They are not part of a build, and those that need Sparkle's package do not
++work here.
+ 
+ ### Publishing an update
+ 
+@@ -1093,7 +1052,7 @@
+   `BackgroundState.swift`, `LoginEnvironment.swift`, `Pi.swift`, `PiConnection.swift`, `PiDataStore.swift`,
+   `PiDirectoryState.swift`, `Quarantine.swift`, `AppName.swift`, `RadiusCommands.swift`, `RadiusConnection.swift`,
+   `DeepLink.swift`, `LinkFailure.swift`, `PiLookUp.swift`, `Runtime.swift`, `AppLocation.swift`, `Relaunch.swift`,
+-  `UpdateMachine.swift`, `Logger+Pi.swift`) import no AppKit, WebKit, SwiftUI or Sparkle and stay nonisolated, a rule
++  `Logger+Pi.swift`) import no AppKit, WebKit or SwiftUI and stay nonisolated, a rule
+   reviews hold. Two import no UI either but are `@MainActor`, the window's actor: `PageModel.swift` (the window's table
+   run over a `PageView`: what the window does, testable without WebKit) and `SignInGroup.swift` (a Pi's windows signing
+   in); their run's tasks call back into them, which a nonisolated class could not. `PageHost.swift` is the WebKit side
+diff --git a/apps/roam-mac/scripts/build-app.sh b/apps/roam-mac/scripts/build-app.sh
+--- a/apps/roam-mac/scripts/build-app.sh
++++ b/apps/roam-mac/scripts/build-app.sh
+@@ -5,12 +5,10 @@
+ # scripts/sign-app.sh signs the result. The artifact travels as an archive that keeps file modes
+ # (scripts/app-zip.sh), not as loose files.
+ #
+-# The update channel comes from the environment (ERNDL-1383): PI_FEED_URL, its appcast, and PI_SPARKLE_PUBLIC_KEY, its
+-# EdDSA public key, go into the app's Info.plist (SUFeedURL, SUPublicEDKey): both, or neither, for an app with no
+-# updater; one alone fails the build.
++# This copy has no updater: the app's own updates (Sparkle) are taken out.
+ #
+ # The version: CFBundleVersion is the commit's committer time in UTC to the minute (`202612100214`, ERNDL-1218,
+-# ERNDL-1384), which Sparkle orders builds by; scripts/channel.sh makes the same version from GitHub's committer time,
++# ERNDL-1384); scripts/channel.sh makes the same version from GitHub's committer time,
+ # so a change here changes it there too. The short version, the one people read, is Pi Roam's (apps/roam/package.json's
+ # `version`, `1.10.0`), which its releases raise.
+ #
+@@ -20,9 +18,6 @@
+ cd "$(dirname "$0")/.."
+ source scripts/variant.sh
+ load_variant || exit 1
+-case "${PI_FEED_URL:+feed}/${PI_SPARKLE_PUBLIC_KEY:+key}" in
+-	feed/ | /key) echo "build-app: PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY go together: set both, or neither" >&2 && exit 1 ;;
+-esac
+ [ -d build/runtime ] || {
+ 	echo "build-app: build/runtime is missing (scripts/payload.sh makes it)" >&2
+ 	exit 1
+@@ -37,8 +32,7 @@
+ 
+ # Derived data of the variant's own: in another variant's, Xcode keeps that variant's files in the app (its icon).
+ xcodebuild -quiet -scheme Pi -configuration Release -derivedDataPath "build/dd-$variant" CODE_SIGNING_ALLOWED=NO \
+-	PI_VARIANT="$variant" PI_FEED_URL="${PI_FEED_URL:-}" PI_SPARKLE_PUBLIC_KEY="${PI_SPARKLE_PUBLIC_KEY:-}" \
+-	CURRENT_PROJECT_VERSION="$version" MARKETING_VERSION="$short_version" build
++	PI_VARIANT="$variant" CURRENT_PROJECT_VERSION="$version" MARKETING_VERSION="$short_version" build
+ app="build/$app_name"
+ rm -rf "$app"
+ ditto "build/dd-$variant/Build/Products/Release/$app_name" "$app"
+diff --git a/apps/roam-mac/scripts/sign-app.sh b/apps/roam-mac/scripts/sign-app.sh
+--- a/apps/roam-mac/scripts/sign-app.sh
++++ b/apps/roam-mac/scripts/sign-app.sh
+@@ -3,17 +3,16 @@
+ # checks every signature it made. Before the first signature the app must:
+ #
+ #   - hold only files, folders and relative links that stay inside their folder (codesign writes where a link points);
+-#   - let every account enter the folders above Sparkle, which loads from there;
+-#   - carry the bundle id of the variant PI_VARIANT names (scripts/variant.sh) and, for a release, exactly the update
+-#     channel of PI_FEED_URL and PI_SPARKLE_PUBLIC_KEY, with Sparkle's other keys as App/Info.plist sets them;
++#   - let every account enter its folders;
++#   - carry the bundle id of the variant PI_VARIANT names (scripts/variant.sh), and no updater;
+ #   - hold the pinned Node (scripts/pins/pins.env), the file that gets the JIT entitlements;
+-#   - hold native code (Mach-O, ELF, PE, found by content) only where it belongs: the app's executable, Sparkle's
+-#     framework, the payload's code of scripts/pins/payload-code.txt (each of its one architecture), and pi-env's
++#   - hold native code (Mach-O, ELF, PE, found by content) only where it belongs: the app's executable, the
++#     payload's code of scripts/pins/payload-code.txt (each of its one architecture), and pi-env's
+ #     daemons for the other systems, which Pi Roam sends to the machines it reaches.
+ #
+ # Then it signs the payload's code (each with its identifier; Node with scripts/pins/node.entitlements), writes the
+-# payload's MANIFEST (each file's sha256 and size, which the app's copy checks), signs Sparkle's parts
+-# (scripts/pins/sparkle-code.txt) and the app (App/Pi.entitlements), verifies the whole bundle, and checks each
++# payload's MANIFEST (each file's sha256 and size, which the app's copy checks), signs
++# the app (App/Pi.entitlements), verifies the whole bundle, and checks each
+ # signature: its identifier, its entitlements exactly as listed, and for a release the team, the hardened runtime and a
+ # secure timestamp.
+ #
+@@ -42,7 +41,6 @@
+ resolved="$(signing_identity)" || exit 1
+ identity="${resolved%% *}"
+ runtime="$app/Contents/Resources/runtime"
+-sparkle="$app/Contents/Frameworks/Sparkle.framework"
+ 
+ odd="$(find "$app" ! -type l ! -type f ! -type d -print -quit)"
+ [ -z "$odd" ] || fail "the bundle holds a special file: $odd"
+@@ -50,34 +48,15 @@
+ 	target="$(readlink "$link")"
+ 	case "/$target/" in //* | */../*) fail "${link#"$app/"} points outside its folder: $target" ;; esac
+ done < <(find "$app" -type l -print0)
+-for folder in "$app" "$app/Contents" "$app/Contents/Frameworks"; do
++for folder in "$app" "$app/Contents"; do
+ 	mode="$(stat -f %Lp "$folder")"
+ 	[ $((8#$mode & 8#055)) = $((8#055)) ] || fail "$folder is $mode: another account cannot enter it"
+ done
+ 
+-if [ "$identity" != "-" ]; then
+-	info="$app/Contents/Info.plist"
+-	feed="${PI_FEED_URL:-}"
+-	key="${PI_SPARKLE_PUBLIC_KEY:-}"
+-	[[ "$feed" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/|$) ]] || fail "PI_FEED_URL is no https URL with a host: '$feed'"
+-	[[ "$key" =~ ^[A-Za-z0-9+/]{43}=$ ]] || fail "PI_SPARKLE_PUBLIC_KEY is no 32-byte key in base64: '$key'"
+-	# Sparkle reads each value with its type: a key as data would print as its base64. `$(…)` would drop a trailing
+-	# newline, so the string's bytes are compared.
+-	is_string() {
+-		[ "$(plutil -type "$1" "$info" 2>/dev/null)" = string ] &&
+-			plutil -extract "$1" raw -n -o - "$info" | cmp -s - <(printf %s "$2")
+-	}
+-	value() { plutil -extract "$1" xml1 -o - "$2" 2>/dev/null; }
+-	# Top-level keys sit one tab deep in the XML form.
+-	sparkle_keys() { plutil -convert xml1 -o - "$1" | sed -n $'s|^\t<key>\\(SU[^<]*\\)</key>$|\\1|p' | LC_ALL=C sort; }
+-	is_string SUFeedURL "$feed" || fail "the app's feed is not PI_FEED_URL, as a string"
+-	is_string SUPublicEDKey "$key" || fail "the app's key is not PI_SPARKLE_PUBLIC_KEY, as a string"
+-	[ "$(sparkle_keys "$info")" = "$(sparkle_keys App/Info.plist)" ] ||
+-		fail "the app's Sparkle keys are not App/Info.plist's"
+-	for name in $(sparkle_keys App/Info.plist); do
+-		case "$name" in SUFeedURL | SUPublicEDKey) continue ;; esac
+-		[ "$(value "$name" "$info")" = "$(value "$name" App/Info.plist)" ] || fail "the app's $name is not App/Info.plist's"
+-	done
++# This copy has no updater: an app that carries one was not built from it.
++[ -z "$(find "$app" -name Sparkle.framework -print -quit)" ] || fail "the app holds the Sparkle updater"
++if plutil -convert xml1 -o - "$app/Contents/Info.plist" | grep '<key>SU' >/dev/null; then
++	fail "the app's Info.plist has updater keys"
+ fi
+ 
+ [ -d "$runtime" ] || fail "$runtime is missing (scripts/build-app.sh puts it there)"
+@@ -95,6 +74,10 @@
+ work="$(mktemp -d)"
+ trap 'rm -rf "$work"' EXIT
+ grep -v -e '^#' -e '^$' scripts/pins/payload-code.txt >"$work/code"
++# A local build with daemons of scripts/source-daemons.sh has none for Intel Macs; never a release.
++if [ "$identity" = "-" ] && [ "${PI_LOCAL_DAEMONS:-}" = 1 ]; then
++	grep -v pi-env-darwin-x64 "$work/code" >"$work/own" && mv "$work/own" "$work/code"
++fi
+ # Every native file of the bundle, `<kind>\t<path in the app>`, by its first bytes: a thin Mach-O file's magic in
+ # either byte order; a universal one's 0xcafebabe or 0xcafebabf followed by 1 to 24 architectures (Java's class files
+ # share the magic, with a version of 45 or more next); ELF's 0x7f "ELF"; PE's "MZ" with "PE\0\0" at the offset its
+@@ -124,7 +107,7 @@
+ daemons="$payload/pi-roam/node_modules/@earendil-works/pi-env/bin"
+ while IFS=$'\t' read -r kind path; do
+ 	case "$kind $path" in
+-		"mach-o Contents/MacOS/$product_name" | "mach-o Contents/Frameworks/Sparkle.framework/"*) continue ;;
++		"mach-o Contents/MacOS/$product_name") continue ;;
+ 		"mach-o $payload/"*) grep -qxF -- "${path#"$payload/"}" <(cut -f1 "$work/code") && continue ;;
+ 		"elf $daemons/pi-env-linux-"*/pi-env | "elf $daemons/pi-env-android-"*/pi-env) continue ;;
+ 		"pe $daemons/pi-env-windows-"*/pi-env.exe) continue ;;
+@@ -152,8 +135,6 @@
+ paste -d' ' "$work/hashes" "$work/sizes" >"$runtime/MANIFEST"
+ chmod 644 "$runtime/MANIFEST"
+ 
+-grep -v -e '^#' -e '^$' scripts/pins/sparkle-code.txt >"$work/sparkle"
+-while read -r part; do "${sign[@]}" "$sparkle/$part"; done <"$work/sparkle"
+ "${sign[@]}" --entitlements App/Pi.entitlements "$app"
+ scripts/bounded 600 codesign --verify --deep --strict "$app"
+ 
+@@ -182,6 +163,5 @@
+ 		signed_as "$runtime/$path" "$bundle_id.$suffix"
+ 	fi
+ done <"$work/code"
+-while read -r part; do signed_as "$sparkle/$part" -; done <"$work/sparkle"
+ signed_as "$app" "$bundle_id" App/Pi.entitlements
+ echo "signed $app (${resolved#* })"
+diff --git a/apps/roam-mac/scripts/source-daemons.sh b/apps/roam-mac/scripts/source-daemons.sh
+new file mode 100755
+--- /dev/null
++++ b/apps/roam-mac/scripts/source-daemons.sh
+@@ -0,0 +1,33 @@
++#!/bin/bash
++# Puts pi-env's daemon for this Mac, built from this checkout's sources, into <pi-env folder>/bin for a local build of
++# the app (scripts/package-app.sh), instead of scripts/nightly-daemons.sh's prebuilt ones from dl.earendil.com, whose
++# binaries nobody here has checked. The other systems' daemons, which Pi Roam only sends to machines it reaches over
++# SSH, are a script that says it was not built: such a machine can't be used from this build. A bin/ there before is
++# replaced. Needs cargo (its crates come from crates.io, pinned with their hashes by Cargo.lock).
++#
++#   ./scripts/source-daemons.sh <pi-env folder>     (usually the checkout's packages/env)
++#
++# The build then needs PI_LOCAL_DAEMONS=1 for scripts/sign-app.sh, which else wants every Mac daemon to be native code.
++set -euo pipefail
++unset CDPATH
++target="$(cd "${1:?usage: source-daemons.sh <pi-env folder>}" && pwd -P)"
++[ "$(uname -s)/$(uname -m)" = Darwin/arm64 ] || {
++	echo "source-daemons: this needs an Apple Silicon Mac" >&2
++	exit 1
++}
++(cd "$target/daemon" && cargo build --locked --release)
++work="$(mktemp -d)"
++trap 'rm -rf "$work"' EXIT
++for system in android-arm64 android-x64 darwin-x64 linux-arm64 linux-x64 windows-arm64 windows-x64; do
++	file=pi-env
++	case "$system" in windows-*) file=pi-env.exe ;; esac
++	mkdir -p "$work/bin/pi-env-$system"
++	printf '#!/bin/sh\necho "pi-env: this build of Pi Roam carries no daemon for %s" >&2\nexit 1\n' "$system" \
++		>"$work/bin/pi-env-$system/$file"
++done
++mkdir "$work/bin/pi-env-darwin-arm64"
++cp "$target/daemon/target/release/pi-env" "$work/bin/pi-env-darwin-arm64/pi-env"
++chmod -R 755 "$work/bin"
++rm -rf "${target:?}/bin"
++mv "$work/bin" "$target/bin"
++"$target/bin/pi-env-darwin-arm64/pi-env" --version
+diff --git a/apps/roam/docs/target-api.md b/apps/roam/docs/target-api.md
+--- a/apps/roam/docs/target-api.md
++++ b/apps/roam/docs/target-api.md
+@@ -6264,7 +6264,7 @@
+   use. A changed identity, an ended session or another gateway asks for a fresh sign-in (`account`, `AccountState`,
+   `SignInAgainWhy`). The plugin and pi-ai share `radiusGateway` (`/v1/server`: `PI_ROAM_RADIUS_GATEWAY`'s origin,
+   `https:` or a loopback `http:`, else Radius's own). `PI_ROAM_MODEL_CATALOG` names, by the same rule, where the server
+-  fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`, pi.dev otherwise; a bad value is reported, naming the
++  fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`, nowhere otherwise; a bad value is reported, naming the
+   variable, and turns them off instead of stopping the server). A credential is bound to the gateway that issued it:
+   pi-ai refuses a different one before request auth, credential refresh or catalog refresh. A non-default gateway lists
+   Radius's models once its `/v1/config` answered (below: pi-ai ships Radius's models for Radius's own gateway only).
+@@ -7659,8 +7659,8 @@
+ | any | an app's own registries | `<plugin>Plugin.registry` in the app's contract: what other plugins contribute to the app, used as the app decides. The coding app's (section 20; in its web contract, `/v1/web/coding`, with their entry types, so any plugin contributes): `CodingRailSections` (`pi.coding.rail-sections`: the rail's header controls and groups, `{ slot, part, order, component }`, by order within their slot, each holding what it draws), `CodingRailRows` (`pi.coding.rail-rows`: a kind's rows' icon, line and menu items, the first in plugin order winning a kind), `CodingRailActions` (`pi.coding.rail-actions`: menu items on rows of any kind); each facet one array, a repeated part or id reported and the first kept; the session frame's parts are not the coding app's own but the transcript plugin's `SessionParts` (section 18); a contribution to an app's registry needs that app's plugin installed: without it, it is reported (`registry_undeclared`) and ignored | |
+ 
+ The base's own registries for plugins (`/v1/server`, `/v1/worker`): `pi.server-runtime` (`ServerRuntime`; its
+-`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ROAM_MODEL_CATALOG`'s origin, else pi.dev;
+-`null` fetches none, `testServer`'s by default, its option `modelCatalogOrigin` a test's stand-in; `startCheck`
++`modelCatalogOrigin` is where the server fetches live model catalogs: `PI_ROAM_MODEL_CATALOG`'s origin, else `null`,
++which fetches none, `testServer`'s by default, its option `modelCatalogOrigin` a test's stand-in; `startCheck`
+ (which may answer `policy`, a device policy the start would refuse), `failedStarts` and `log` are the restart's,
+ section 21 "Plugins"; `config`, the config reader, section 28 (a plugin reads its config file through `configFile`);
+ `plugins.change` and `plugins.owed`, the ordering point for what runs, section 21 "On and off"; `plugins.rows()` and
+@@ -9834,8 +9834,8 @@
+ needing its own), update (what the last check found; one source named without a check result resolved now, also one
+ whose copy is lost, nothing when that is what runs or it is pinned: "nothing to update"), Retry (a `follow`), the update
+ checks (sources that follow something, are admitted and run what their request asks, not a changed request's fallback,
+-four at a time; stored with what they judged in `pi.control.sources-store`) and their schedule (once at a start of the
+-server, then a day after the last run, and by hand; off by the app's switch or `plugins.updateChecks` in the Pi's
++four at a time; stored with what they judged in `pi.control.sources-store`) and their schedule (by hand; once at a start of
++the server, then a day after the last run, only where turned on by the app's switch or `plugins.updateChecks` in the Pi's
+ `pi.json`). Two lanes: fetches one at a time, submissions in their own, so a submission never waits behind a fetch. The
+ live reconcile gives an owner's source that needs work one attempt per set of inputs (inputs that changed while an
+ attempt ran get theirs once it settles; an unshadowed source follows without a fetch when its approved copy is on disk
+diff --git a/apps/roam/plugins/control/README.md b/apps/roam/plugins/control/README.md
+--- a/apps/roam/plugins/control/README.md
++++ b/apps/roam/plugins/control/README.md
+@@ -13,8 +13,9 @@
+   switches, each plugin's details, files and topics, Check again, and the device policy over plugins. The Plugins page
+   draws it.
+ - **The plugin sources** (`pi.control.sources`, on the server): the npm packages, git repositories and folders the Pi
+-  installs plugins from, as the owner, the command and the agents see them; their update checks run once a day (and
+-  at the server's start), reading registries and remotes only, never installing.
++  installs plugins from, as the owner, the command and the agents see them; their update checks run by hand,
++  and once a day (and at the server's start) only once Check automatically is turned on, reading registries and
++  remotes only, never installing.
+ - **The agents' tools** (namespace `pi__control__plugins`, behind code mode, where the plugin tools thing in effect has
+   their switches on; its own `make`, `config` and `switch` in `pi__control__tools`), over
+   `pi.control.agent-plugins`, admitted for a session's own worker only, and their cards in the transcript.
+@@ -114,7 +115,8 @@
+ 
+ - `pi.json` (`~/.config/pi/server/<name>/pi.json`): `plugins.off` and `plugins.on` switch plugins (read at the start
+   and live after it; such a switch is disabled on the page, "Set in pi.json"); `plugins.sources` lists plugin sources
+-  (a relative folder from the file's folder); `plugins.updateChecks` turns the update checks off or on. The device
++  (a relative folder from the file's folder); `plugins.updateChecks` turns the daily update checks on or off
++  (off unless said). The device
+   policy may add required sources and deny plugins.
+ - `pi-roam apply`, `pi-roam restart`, `pi-roam stop`, `pi-roam config`, `pi-roam config check`, `pi-roam plugin list`,
+   `pi-roam plugin on|off`, `pi-roam plugin install|remove|update|retry|check-updates|sources`, `pi-roam plugin new`: the
+diff --git a/apps/roam/plugins/control/sources-store.ts b/apps/roam/plugins/control/sources-store.ts
+--- a/apps/roam/plugins/control/sources-store.ts
++++ b/apps/roam/plugins/control/sources-store.ts
+@@ -59,7 +59,7 @@
+ const UpdateSchedule = controlPlugin.document("update-schedule", {
+ 	version: 1,
+ 	schema: obj({ lastRunAt: EpochMs, automatic: bool() }),
+-	initial: () => ({ lastRunAt: NO_TIME, automatic: true }),
++	initial: () => ({ lastRunAt: NO_TIME, automatic: false }),
+ 	persist: true,
+ 	// One small value that rarely changes: a checkpoint each time keeps it a single row.
+ 	checkpointWhen: () => true,
+diff --git a/apps/roam/plugins/control/test/sources-object.test.ts b/apps/roam/plugins/control/test/sources-object.test.ts
+--- a/apps/roam/plugins/control/test/sources-object.test.ts
++++ b/apps/roam/plugins/control/test/sources-object.test.ts
+@@ -587,6 +587,17 @@
+ 	});
+ });
+ 
++/** Command `name` of the control plugin, run with `args` as the socket gives them. */
++async function run(name: string, args?: JsonValue): Promise<unknown> {
++	const commands = await w.host.registry(ServerCommands, context);
++	const command = commands.value.get(name);
++	assert.ok(command !== undefined, name);
++	return command.run(context, args);
++}
++
++/** Turns the update checks' own runs on, which are off until someone does. */
++const checkAutomatically = () => withSources((sources, ctx) => sources.setAutomatic({ on: true }, ctx));
++
+ describe("the update checks", () => {
+ 	// Astra, ERNDL-1737 5a/5b review (1): a changed request's fallback copy was checked, its offer credited to the new
+ 	// request (an absent branch's update installing HEAD).
+@@ -619,21 +630,28 @@
+ 		});
+ 	});
+ 
+-	it("run once at a start of the server: a store that never ran is due at once", async () => {
++	it("don't run by themselves until switched on; then a store that never ran is due at once", async () => {
+ 		base.list([listedSource(POLLS)]);
+ 		await eventually(
++			async () =>
++				((await run("plugin-sources")) as { readonly sources: readonly { readonly source: string }[] }).sources,
++			(rows) => rows.length === 1,
++		);
++		assert.deepEqual(base.asked.checks, []);
++		await checkAutomatically();
++		await eventually(
+ 			() => base.asked.checks,
+ 			(checks) => checks.includes(KEY),
+ 		);
+ 	});
+ 
+-	it("their own runs switched off stay off after the store is closed and opened again", async () => {
++	it("their own runs switched on stay on after the store is closed and opened again", async () => {
+ 		const dir = await mkdtemp(join(tmpdir(), "pi-roam-sources-store-"));
+ 		try {
+ 			const at = join(dir, "store.sqlite");
+ 			let held = await opened(at);
+ 			await held.host.root(
+-				async (ctx) => (await ctx.get(SourcesObject, {})).setAutomatic({ on: false }, ctx),
++				async (ctx) => (await ctx.get(SourcesObject, {})).setAutomatic({ on: true }, ctx),
+ 				context,
+ 			);
+ 			await held.close(context);
+@@ -641,8 +659,8 @@
+ 			try {
+ 				await held.host.root(async (ctx) => {
+ 					const sources = await ctx.get(SourcesObject, {});
+-					await until(sources.updates, (updates) => !updates.automatic, within("the switch read back", ctx));
+-					assert.equal(sources.updates.value.automatic, false, "the switch persisted");
++					await until(sources.updates, (updates) => updates.automatic, within("the switch read back", ctx));
++					assert.equal(sources.updates.value.automatic, true, "the switch persisted");
+ 				}, context);
+ 			} finally {
+ 				await held.close(context);
+@@ -663,6 +681,7 @@
+ 		const to = { kind: "npm", name: "@acme/polls", version: "1.3.0" } as const;
+ 		base.checks.set(POLLS, { kind: "available", to, blocked: null });
+ 		base.list([listedSource(POLLS)]);
++		await checkAutomatically();
+ 		const owner = await machineOwner(w, context);
+ 		await w.host.root(
+ 			async (ctx) => {
+@@ -677,14 +696,6 @@
+ });
+ 
+ describe("the source commands (pi-roam plugin)", () => {
+-	/** Command `name` of the control plugin, run with `args` as the socket gives them. */
+-	async function run(name: string, args?: JsonValue): Promise<unknown> {
+-		const commands = await w.host.registry(ServerCommands, context);
+-		const command = commands.value.get(name);
+-		assert.ok(command !== undefined, name);
+-		return command.run(context, args);
+-	}
+-
+ 	it("an install without asking adds the source, answering its lines and whether it failed", async () => {
+ 		const staged = stagedSource(POLLS, "1.2.0", "acme.polls");
+ 		base.stagings.set(POLLS, staged);
+diff --git a/apps/roam/plugins/harness/runtime.ts b/apps/roam/plugins/harness/runtime.ts
+--- a/apps/roam/plugins/harness/runtime.ts
++++ b/apps/roam/plugins/harness/runtime.ts
+@@ -481,9 +481,9 @@
+ 			{
+ 				models: () => parts.models,
+ 				// Every model request through the harness (runs, compaction, hooks, tools, the prompt cache refreshes that
+-				// replay a request's options) ends its `User-Agent` in `pi-roam`. The attribution is pi's on purpose (Durable's
+-				// default, `PI_ATTRIBUTION`): OpenRouter counts Roam's requests in pi's app and keeps that app's title.
+-				identity: { client: "pi-roam" },
++				// replay a request's options) sends a bare `pi` as its `User-Agent`, without version or platform, and no attribution
++				// headers (OpenRouter's app rankings, NVIDIA's invoke origin, OpenCode's client), as the terminal pi does.
++				identity: { userAgent: "short", client: "", attribution: null },
+ 				registry,
+ 				// The base selection is the harness's: every installed extension but the conversations' own replies, and
+ 				// code mode only while it is on.
+diff --git a/apps/roam/plugins/harness/test/runtime.test.ts b/apps/roam/plugins/harness/test/runtime.test.ts
+--- a/apps/roam/plugins/harness/test/runtime.test.ts
++++ b/apps/roam/plugins/harness/test/runtime.test.ts
+@@ -208,13 +208,13 @@
+ 			assert.equal(await settled(harness, await submitting), "done");
+ 		});
+ 
+-	it("names Pi Roam in its model request's identity, its attribution pi's", async () => {
++	it("sends no client name and no attribution in its model request's identity", async () => {
+ 		world = await harnessWorld(context);
+ 		const harness = await world.harness(context);
+-		const seen: { client: string | undefined; attribution: string | undefined }[] = [];
++		const seen: unknown[] = [];
+ 		FAUX.setResponses([
+ 			(_context, options) => {
+-				seen.push({ client: options?.identity?.client, attribution: options?.identity?.attribution?.name });
++				seen.push(options?.identity);
+ 				return fauxAssistantMessage("ok");
+ 			},
+ 		]);
+@@ -222,7 +222,7 @@
+ 		world.hold(holdingOf({ [ModelProviderKind.name]: [PROVIDER] }));
+ 		const id = await harness.submit(undefined, { text: "hi", requestId: "r-identity", author: SENDER }, context);
+ 		assert.equal(await settled(harness, id), "done");
+-		assert.deepEqual(seen, [{ client: "pi-roam", attribution: "pi" }]);
++		assert.deepEqual(seen, [{ userAgent: "short", client: "", attribution: null }]);
+ 	});
+ 
+ 	it("after a restart, runs on a model changed while the worker was down", async () => {
+diff --git a/apps/roam/plugins/providers/README.md b/apps/roam/plugins/providers/README.md
+--- a/apps/roam/plugins/providers/README.md
++++ b/apps/roam/plugins/providers/README.md
+@@ -93,8 +93,9 @@
+ - **Keys never leave the server:** keys and header values are resolved on the server for each request and go only to
+   the session's worker as that request's auth, in memory; `pi-roam config`, Settings, the reports and the agents see
+   only that a key or a header is set. Credentials are kept in Secrets.
+-- **Models' catalogs:** a built-in provider's models are pi-ai's shipped list, with pi.dev's newer catalog of the
+-  provider over them, checked every 4 hours while held and at a Refresh; an OpenRouter or Radius login lists its own
++- **Models' catalogs:** a built-in provider's models are pi-ai's shipped list; nothing asks pi.dev for newer ones.
++  Only where `PI_ROAM_MODEL_CATALOG` names an origin is its newer catalog of the provider laid over them, checked every
++  4 hours while held and at a Refresh; an OpenRouter or Radius login lists its own
+   account's models. A compatible endpoint has no catalog.
+ - **Prompt cache:** `retention` is the tier the agents' requests ask for (`short` by default); "Keep cache warm" (on by
+   default) has a session's worker send a conversation's last request again with a one-token cap before its cache entry
+@@ -152,8 +153,8 @@
+ "kinds": { "pi.providers.model-provider": { "make": "none" }, "pi.providers.radius": { "make": "kind" } }
+ ```
+ 
+-**`PI_ROAM_MODEL_CATALOG`** names where the server fetches live model catalogs (pi.dev otherwise; `https:` or a loopback
+-`http:`); a bad value is reported and turns them off instead of stopping the server. The fetched catalogs are saved in
++**`PI_ROAM_MODEL_CATALOG`** names where the server fetches live model catalogs (nowhere unless set; `https:` or a
++loopback `http:`); a bad value is reported and turns them off instead of stopping the server. The fetched catalogs are saved in
+ the server's cache folder (`models/<provider>.json`).
+ 
+ ## More
+diff --git a/apps/roam/plugins/radius/README.md b/apps/roam/plugins/radius/README.md
+--- a/apps/roam/plugins/radius/README.md
++++ b/apps/roam/plugins/radius/README.md
+@@ -1,5 +1,8 @@
+ # Radius
+ 
++**Off unless switched on** (`"default": "off"` in `plugin.json`): it opens this Pi to the internet and lets the account's
++other Pis run commands on this device. An owner turns it on under Plugins, or `pi.json` with `plugins.on`.
++
+ The Pi's sign-in to Radius: its models, its MCP server, its machines and remote access through Radius. One owner signs
+ the Pi in once, at Global → Radius; switches there decide what uses that sign-in. This doc says what each switch
+ gives people and agents, who may turn it, and how `pi.json` may set and lock it.
+diff --git a/apps/roam/plugins/radius/plugin.json b/apps/roam/plugins/radius/plugin.json
+--- a/apps/roam/plugins/radius/plugin.json
++++ b/apps/roam/plugins/radius/plugin.json
+@@ -4,5 +4,6 @@
+ 	"title": "Radius",
+ 	"description": "The Pi's sign-in to Radius: its models, its MCP server, its machines and remote access through Radius.",
+ 	"icon": "cloud",
++	"default": "off",
+ 	"requires": ["pi.auth", "pi.secrets", "pi.sign-in"]
+ }
+diff --git a/apps/roam/scripts/install-pieces.ts b/apps/roam/scripts/install-pieces.ts
+--- a/apps/roam/scripts/install-pieces.ts
++++ b/apps/roam/scripts/install-pieces.ts
+@@ -23,10 +23,12 @@
+ import { realOf, within } from "./release-local.ts";
+ import { type TarEntry, writeTarGz } from "./tar-gz.ts";
+ 
+-const USAGE = `Usage: npm run pieces:roam:local -- --out <dir> [--force]
++const USAGE = `Usage: npm run pieces:roam:local -- --out <dir> [--force] [--host-only]
+ 
+   --out <dir>   Where the channel goes, outside the repository: manifest.json and files/
+-  --force       Replace the manifest.json and files/ a previous run left in <dir>`;
++  --force       Replace the manifest.json and files/ a previous run left in <dir>
++  --host-only   Node and esbuild for this computer's system only: enough for the Mac app's payload, and downloads
++                nothing for the others (no PatchELF, no Debian packages)`;
+ 
+ /** Platforms the sh installer serves: only these have esbuild links in the shared Pi Roam piece. */
+ export const POSIX_NODE_PLATFORMS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64"] as const;
+@@ -183,7 +185,9 @@
+ 	// installs @esbuild/win32-<arch>/esbuild.exe directly; no Windows package or link goes in the shared piece.
+ 	entries.push({ kind: "folder", path: "node_modules/@esbuild" });
+ 	for (const platform of POSIX_NODE_PLATFORMS) {
+-		const folder = esbuild.get(platform)!;
++		const folder = esbuild.get(platform);
++		// Made for the host only (`--host-only`): the others' links are left out.
++		if (folder === undefined) continue;
+ 		const at = `node_modules/@esbuild/${platform}`;
+ 		entries.push(
+ 			{ kind: "folder", path: at },
+@@ -423,7 +427,7 @@
+ 	pins: NodePins,
+ 	platform: NodePlatform,
+ 	esbuild: { readonly version: string; readonly binary: string },
+-	tools: Awaited<ReturnType<typeof linuxTools>>,
++	tools: Awaited<ReturnType<typeof linuxTools>> | undefined,
+ 	work: string,
+ 	files: string,
+ ): Promise<Piece> {
+@@ -445,6 +449,7 @@
+ 	];
+ 	const base = `node-${pins.version}-esbuild-${esbuild.version}-${platform}`;
+ 	if (platform === "linux-x64" || platform === "linux-arm64") {
++		if (tools === undefined) throw new Error(`install-pieces: ${platform}'s piece needs the Linux tools`);
+ 		const pin = LIBATOMIC[platform];
+ 		const library = await debFile(
+ 			folder,
+@@ -589,6 +594,7 @@
+ 		options: {
+ 			out: { type: "string" },
+ 			force: { type: "boolean", default: false },
++			"host-only": { type: "boolean", default: false },
+ 			help: { type: "boolean", default: false },
+ 		},
+ 	});
+@@ -623,9 +629,10 @@
+ 	const work = await mkdtemp(join(tmpdir(), "pi-roam-pieces-"));
+ 	try {
+ 		const packages = new Map<NodePlatform, string>();
+-		const tools = await linuxTools(work);
++		const wanted: readonly NodePlatform[] = values["host-only"] ? [platform] : NODE_PLATFORMS;
++		const tools = wanted.some((at) => at.startsWith("linux-")) ? await linuxTools(work) : undefined;
+ 		const nodePieces: Record<string, Piece> = {};
+-		for (const at of NODE_PLATFORMS) {
++		for (const at of wanted) {
+ 			const { folder, binary } = await esbuildPackage(at, esbuildVersion, lock.packages, work);
+ 			packages.set(at, folder);
+ 			nodePieces[at] = await nodePiece(node, at, { version: esbuildVersion, binary }, tools, work, files);
+diff --git a/apps/roam/src/api/v1/server.ts b/apps/roam/src/api/v1/server.ts
+--- a/apps/roam/src/api/v1/server.ts
++++ b/apps/roam/src/api/v1/server.ts
+@@ -394,9 +394,8 @@
+ 	/** The Pi's cache directory (a real path, private): what can be made again, such as Node's compile cache. */
+ 	readonly cacheDir: string;
+ 	/**
+-	 * Where the server fetches live model catalogs (an origin: pi.dev unless `PI_ROAM_MODEL_CATALOG` names another);
+-	 * `null`: it fetches none (a test's server, or a bad `PI_ROAM_MODEL_CATALOG`), its models the shipped ones and the
+-	 * saved catalogs.
++	 * Where the server fetches live model catalogs (the origin `PI_ROAM_MODEL_CATALOG` names); `null`: it fetches none
++	 * (the variable unset or bad, or a test's server), its models the shipped ones and the saved catalogs.
+ 	 */
+ 	readonly modelCatalogOrigin: string | null;
+ 	/**
+diff --git a/apps/roam/src/api/v1/shared/providers.ts b/apps/roam/src/api/v1/shared/providers.ts
+--- a/apps/roam/src/api/v1/shared/providers.ts
++++ b/apps/roam/src/api/v1/shared/providers.ts
+@@ -32,15 +32,15 @@
+ 	return configuredOrigin("PI_ROAM_RADIUS_GATEWAY", DEFAULT_RADIUS_GATEWAY);
+ }
+ 
+-/** pi.dev, where live model catalogs come from unless `PI_ROAM_MODEL_CATALOG` names another origin. */
+-const PI_DEV = "https://pi.dev";
+-
+ /**
+- * Where this Pi's server fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`), by `radiusGateway`'s rule:
+- * `PI_ROAM_MODEL_CATALOG`'s origin when set, else pi.dev. Any other value throws, naming the variable.
++ * Where this Pi's server fetches live model catalogs (`ServerRuntime.modelCatalogOrigin`): `PI_ROAM_MODEL_CATALOG`'s
++ * origin when set, by `radiusGateway`'s rule, else nowhere (`null`): the models are the shipped ones, and nothing asks
++ * pi.dev. A catalog also sets a model's address, so a remote one decides where prompts and keys go. Any other value
++ * throws, naming the variable.
+  */
+-export function modelCatalogOrigin(): string {
+-	return configuredOrigin("PI_ROAM_MODEL_CATALOG", PI_DEV);
++export function modelCatalogOrigin(): string | null {
++	const configured = process.env.PI_ROAM_MODEL_CATALOG;
++	return configured === undefined || configured === "" ? null : configuredOrigin("PI_ROAM_MODEL_CATALOG", configured);
+ }
+ 
+ /**
+diff --git a/apps/roam/src/api/v1/testing/test-server.ts b/apps/roam/src/api/v1/testing/test-server.ts
+--- a/apps/roam/src/api/v1/testing/test-server.ts
++++ b/apps/roam/src/api/v1/testing/test-server.ts
+@@ -358,6 +358,9 @@
+ 	}
+ }
+ 
++/** The built-ins that are off until switched, which a test server runs like any other (`leaveOut` leaves them out). */
++const ON_IN_TESTS: ReadonlyMap<PluginName, boolean> = new Map([["pi.radius" as PluginName, true]]);
++
+ /** No switch set anywhere: what a root judged alone selects by (each plugin's manifest default). */
+ const NO_SWITCHES: SelectionInputs = {
+ 	denied: new Map(),
+@@ -638,6 +641,7 @@
+ 				...(options.builtIn === undefined && INSTALLED ? { installed: true } : {}),
+ 				tested: [tested],
+ 				omitted,
++				defaults: ON_IN_TESTS,
+ 				// This process loaded the server's code: its module is the start script whose graph is recorded.
+ 				bases: recorded ? { kind: "recorded", bootstrap: SERVER_MODULE } : { kind: "installed" },
+ 				port: 0,
+diff --git a/apps/roam/src/plugin-switches.ts b/apps/roam/src/plugin-switches.ts
+--- a/apps/roam/src/plugin-switches.ts
++++ b/apps/roam/src/plugin-switches.ts
+@@ -30,6 +30,8 @@
+ 	readonly file: FileSwitches;
+ 	/** The app's switches (the selection store's `switches`). */
+ 	readonly switches: ReadonlyMap<PluginName, boolean>;
++	/** What a test server takes for these plugins' manifest `default` (`ServerOptions.defaults`). */
++	readonly defaults?: ReadonlyMap<PluginName, boolean>;
+ };
+ 
+ /** The Pi's `pi.json` on and off lists, each entry with its source. A name in both is in neither. */
+@@ -116,7 +118,7 @@
+ 	if (lock !== undefined) return { kind: "locked", ...lock };
+ 	const app = inputs.switches.get(name);
+ 	if (app !== undefined) return { kind: "free", on: app, from: "app" };
+-	return { kind: "free", on: manifest.default === "on", from: "default" };
++	return { kind: "free", on: inputs.defaults?.get(name) ?? manifest.default === "on", from: "default" };
+ }
+ 
+ /** What locks `name` on or off, if anything does: the device policy's deny, the base, the Pi's file. */
+diff --git a/apps/roam/src/server.ts b/apps/roam/src/server.ts
+--- a/apps/roam/src/server.ts
++++ b/apps/roam/src/server.ts
+@@ -187,6 +187,8 @@
+ 	 * (`required-plugins.ts`).
+ 	 */
+ 	readonly omitted?: ReadonlySet<PluginName>;
++	/** What a test helper's server takes for these plugins' manifest `default`: a built-in that is off until switched. */
++	readonly defaults?: ReadonlyMap<PluginName, boolean>;
+ 	/**
+ 	 * What an apply compares of the bases (`base-code.ts`): a checkout's records, with `bootstrap` the server's start
+ 	 * script (`bin.ts` for `pi-roam server`, `SERVER_MODULE` for a server in a test's process); none in a release.
+@@ -557,6 +559,7 @@
+ 			{
+ 				denied: deniedOf(policy),
+ 				file: fileSwitchesOf(options.config.boot),
++				...(options.defaults === undefined ? {} : { defaults: options.defaults }),
+ 				switches: stored.switches,
+ 			},
+ 			{
+diff --git a/apps/roam/test/radius-boundary.test.ts b/apps/roam/test/radius-boundary.test.ts
+--- a/apps/roam/test/radius-boundary.test.ts
++++ b/apps/roam/test/radius-boundary.test.ts
+@@ -22,6 +22,8 @@
+ const KNOWN: ReadonlySet<string> = new Set([
+ 	"src/api/v1/server.ts",
+ 	"src/api/v1/shared/providers.ts",
++	// Runs the Radius plugin in test servers, which is off by default.
++	"src/api/v1/testing/test-server.ts",
+ 	"src/api/v1/web/links.ts",
+ 	"src/api/v1/worker.ts",
+ 	"src/bin.ts",

@@ -58,13 +58,17 @@ for selects that profile automatically. Dropping your own `.sb` file switches ba
 | Superego | `com.githubnext.superego` | [Profiles/superego/policy.sb](Profiles/superego/policy.sb) |
 | Craft Anything | `ai.storyteller.craft-anything` | [Profiles/craft-anything/policy.sb](Profiles/craft-anything/policy.sb) |
 | T3 Code | `com.t3tools.t3code` | [Profiles/t3code/policy.sb](Profiles/t3code/policy.sb) |
+| Pi Roam | `com.earendil.pi-roam`, `com.earendil.pi-roam.dev` | [Profiles/pi-roam/policy.sb](Profiles/pi-roam/policy.sb) |
+
+`Profiles/pi` is different: pi runs in the terminal, so it has a launcher instead of a
+`profile.json` and doesn't show up in the window. See [pi](#pi-a-sandboxed-terminal-agent).
 
 A profile is a folder in `Profiles/`, which `build.sh` copies into the app:
 
 ```
 Profiles/<id>/
   profile.json   name, description, bundleIDs, policy, params, launchArgs,
-                 chromiumHelpers, and optionally keychain
+                 chromiumHelpers, and optionally keychain, env and blockedHosts
   policy.sb      the policy
 ```
 
@@ -73,6 +77,8 @@ Profiles/<id>/
   its key from. QuicksandSLS checks for that entry. If it's missing, QuicksandSLS adds the
   profile's `mockArgument` (for Electron, `--use-mock-keychain`) so the app still starts,
   and shows the one-time setup commands. See below.
+- `env` (optional) sets environment variables for the app and everything it starts, with `~`
+  expanded. The Pi Roam profile uses it to give agents homes of their own.
 
 To add a profile, create a folder like `Profiles/claude-desktop` and rebuild QuicksandSLS.
 
@@ -153,6 +159,114 @@ also runs its agents from `~/.t3/agents` under the policy. The copy can't write 
 the launcher you'd run outside the sandbox; T3 Code carries on without it. The copy's own
 updater can't replace the app, and the profile has no `update` source (T3 Code publishes an
 electron-updater feed, not a Squirrel one), so rebuild the copy to update it.
+
+### Pi Roam: build it, then sandbox it
+
+Pi Roam is the Mac app in pi's repository. Apply
+[pi-roam.patch](Profiles/pi-roam/pi-roam.patch) and build it yourself. The patch
+removes its automatic requests to pi.dev, turns its remote access plugin (Radius) off by default,
+takes out its updater (Sparkle), and makes its page use the firewall. That page is loaded by macOS's WebKit processes, which run
+outside every app's sandbox, so an
+unpatched Pi Roam would go around the firewall.
+
+You need an Apple Silicon Mac, Xcode with the macOS 26.2 SDK, Node 26.15.1 or later, and Rust:
+
+```sh
+cd ~/src/pi                       # at commit d5c6ac060b
+git apply --check ../quicksandSLS/Profiles/pi-roam/pi-roam.patch
+git apply ../quicksandSLS/Profiles/pi-roam/pi-roam.patch
+chmod +x apps/roam-mac/scripts/source-daemons.sh
+npm ci --ignore-scripts && npm run hydrate:model-data
+cd apps/roam-mac
+scripts/source-daemons.sh ../../packages/env     # builds its helper instead of downloading it
+(cd ../.. && npm run pieces:roam:local -- --out /tmp/pi-roam-pieces --host-only)
+scripts/payload.sh /tmp/pi-roam-pieces
+scripts/build-app.sh
+PI_LOCAL_DAEMONS=1 scripts/sign-app.sh "build/Pi Roam Dev.app"
+mkdir -p ~/.pi-roam/claude ~/.pi-roam/codex
+```
+
+Then drop `build/Pi Roam Dev.app` on QuicksandSLS, turn on the **network firewall** and build.
+Only open the sandboxed copy. Both share their data, and Pi Roam's server keeps running after you
+quit, so the copy would connect to one that the unsandboxed app left running.
+
+- **Files:** it can change your source tree (`SRC_ROOT`) and its own folders. In the source tree,
+  git hooks and config, and `.claude`, `.codex`, `.vscode`, `.mcp.json`, `.envrc` and similar at the
+  top of each project, are read-only, and so are the sources of pi and QuicksandSLS. So run
+  `git init`, `git clone` and `git remote add` outside. It can't read Documents, Desktop, Downloads
+  and other personal folders, or any of the credentials the other profiles block.
+- **Agents:** Claude Code and Codex get homes of their own in `~/.pi-roam`; your `~/.claude` and
+  `~/.codex` stay hidden. Codex's own sandbox can't start inside this one, so put
+  `sandbox_mode = "danger-full-access"` in `~/.pi-roam/codex/config.toml`. This policy still applies.
+- **Links and clipboard:** only the app itself can open links and use the clipboard, not the
+  commands its agents run.
+- **Network:** the firewall asks about each new host, local model servers included. Without the
+  firewall, Pi Roam has no network at all.
+- **Blocked from the start:** `pi.dev`, `earendil.com` and `rdtun.com`, with all their subdomains.
+  They belong to Pi Roam's authors: version checks, model lists, bug report and session uploads, app
+  updates, and Radius (remote access, sign-in and models). The firewall refuses them without asking,
+  also in a stock build. If you want Radius, change the `*.pi.dev` rule to Allow on the copy's page.
+  Rebuilding won't undo that.
+
+**A stock build** can't reach those hosts from the app, its server or the commands it runs. But its
+window goes around the firewall, and no policy can change that and keep the window working: macOS
+loads it outside the sandbox. Pi Roam's page only talks to its own server, but a widget that an agent writes can reach any
+https site from there. Only the patched build closes this. In a stock build, requests to model
+providers such as OpenRouter also still name Pi Roam, because a firewall can't change what is sent
+to a host you allow.
+
+What it doesn't stop: a host you allow can receive anything the app can read, which includes the
+sign-ins saved in Pi Roam. A command an agent runs can listen on your network, because Seatbelt
+can't limit a listener to this Mac.
+
+### pi: a sandboxed terminal agent
+
+[pi-sandboxed](Profiles/pi/pi-sandboxed) runs the pi coding agent, and everything pi starts,
+inside [Profiles/pi/policy.sb](Profiles/pi/policy.sb). It expects a built checkout in `~/src/pi`
+(or `PI_SRC`). Set up once:
+
+```sh
+./build.sh                    # in this repository; the launcher uses the firewall in this build
+ln -s "$PWD/Profiles/pi/pi-sandboxed" /opt/homebrew/bin/pi-sandboxed
+brew install fd ripgrep       # or pi downloads them from GitHub, without a checksum
+cd ~/src/pi && npm ci --ignore-scripts && npm run build
+```
+
+Then start it in a project: `cd ~/src/project && pi-sandboxed`.
+
+- **Files:** pi can change only the folder you start it in, plus a private home and temp folder
+  in `~/.pi-sandbox`. It can't read the rest of your home folder, except the folders of pi, Node,
+  Claude Code and Codex. Nor can it change the project files that would run code outside the
+  sandbox: git hooks and config, and `.claude`, `.codex`, `.pi`, `.vscode`, `.mcp.json`, `.envrc`
+  and similar at the top of the project. So run `git init`, `git remote add` and `pi install -l`
+  outside.
+- **Network:** only through the [firewall](#network-firewall), which asks you about each new host,
+  local model servers such as Ollama included. pi has its own rules, under **Terminal Programs** in
+  the window. No DNS lookups, Docker or SSH agent, and nothing can connect in, so test servers don't
+  run there. `pi-sandboxed` won't start if the firewall isn't running.
+- **Node:** scripts that use Node's own `fetch` connect only with Node 22.21 or later, or 24 or
+  later (not 23), because older ones ignore the proxy settings. pi's own requests don't depend on this.
+- **Terminal and services:** it can't type into your terminal, and can't reach the clipboard, other
+  apps or your keychains. Only the macOS services in the policy's list are open.
+- **Environment:** only basic variables and model API keys are passed in. Name others in
+  `PI_SANDBOX_ENV`, for example `PI_SANDBOX_ENV="MISTRAL_API_KEY"`.
+
+Claude Code and Codex have separate sign-ins in there; your real `~/.claude` and `~/.codex` stay
+hidden. Sign in once, from any project folder:
+
+```sh
+pi-sandboxed --sandbox-exec claude                     # then /login, and paste the code
+pi-sandboxed --sandbox-exec codex login --device-auth
+```
+
+pi can then run `claude -p "..."` and `codex exec - < prompt.txt`. Codex's own sandbox can't start
+inside this one, so the private `~/.codex/config.toml` turns it off; this policy still applies.
+
+What it doesn't stop: the firewall sees which host pi connects to, not what it sends, so a host you
+allow can receive the project or the sign-ins in the private home. And pi can create a new subfolder with its
+own `.git` or `.claude` settings, so look inside one before you run git or an agent in it.
+
+`Profiles/pi/test.sh` checks the policy on your Mac with a throwaway home, project and firewall.
 
 ## Policy parameters
 
@@ -398,8 +512,9 @@ The window's sidebar lists every sandboxed copy QuicksandSLS can find: those in
 Pick one to see its status, firewall and settings.
 
 - **Settings** (firewall on/off, DNS blocking, automatic updates, policy parameters,
-  launch arguments) are applied by **Apply Changes**. That rewrites the copy's policy
-  and launcher files in place and re-signs it, so the copy must not be running
+  launch arguments) are applied by **Apply Changes**. That rewrites the policy
+  and launcher files in a duplicate, re-signs it, and only then replaces the copy, so a change that
+  fails leaves the copy as it was. The copy must not be running
   (`AppBuilder.reconfigure`). Copies from a built-in profile get that profile's current
   policy at the same time.
 - Copies built before build recipes existed can't be changed. Rebuild them once.
@@ -456,6 +571,9 @@ one, to a proxy on 127.0.0.1, and the proxy checks host names.
   copy can write to. You can edit them on the copy's page in QuicksandSLS, and changes
   apply at once with no rebuild.
   - `*.example.com` covers the domain and all its subdomains.
+  - A profile can bring its own Deny rules (`blockedHosts` in `profile.json`), marked **Blocked by the
+    profile**. Building the copy or applying its settings adds each one once. If you change or delete
+    one, it stays that way.
   - An exact host beats a wildcard, a rule for a port beats one for any port, and on a
     tie Deny wins.
   - **Recent connections** shows what the proxy allowed or refused, with one-click

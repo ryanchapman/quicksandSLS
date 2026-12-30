@@ -144,6 +144,9 @@ sandbox-exec -f Profiles/<id>/policy.sb -D HOME=$H -D TMPDIR=<scratch>/tmp \
 - Say plainly what wasn't tested (the real app, agents launching, schema decoding you couldn't
   run).
 
+- Avoid regexes with several optional groups in a row, such as `(\.dev)?(\.x)?(/.*)?$`. They
+  compile but don't match (tested on macOS 26.5.2). List the paths with `subpath` instead.
+
 ## Keep these in sync
 When a policy changes, update all of them:
 - the policy's header and section comments

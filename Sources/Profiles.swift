@@ -74,6 +74,14 @@ struct Profile: Identifiable, Hashable {
         let keychain: Keychain?
         let update: Update?
         let appSettings: [AppSetting]?
+        /// Environment for the app and everything it starts (`~` is expanded),
+        /// e.g. to give the agents it runs homes of their own.
+        let env: [String: String]?
+        /// Hosts the network firewall denies from the start ("*.example.com"
+        /// covers the domain too), such as the app's telemetry. They're added
+        /// to the copy's rules once, so you're never asked about them
+        /// (FirewallStore.addBlockedHosts).
+        let blockedHosts: [String]?
         /// Lets QuicksandSLS sync Claude Code sessions between the original
         /// app and the copy (SessionSync).
         let sessionSync: SessionSync.Spec?

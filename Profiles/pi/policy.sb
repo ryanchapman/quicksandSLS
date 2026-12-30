@@ -1,0 +1,365 @@
+;; ------------------------------------------------------------------
+;;  pi (the pi coding agent, a terminal app). Used by ./pi-sandboxed,
+;;  not by the QuicksandSLS window: there is no .app to copy, so this
+;;  folder has no profile.json.
+;;
+;;  Strategy: stricter than the app profiles, because pi runs whatever
+;;  shell commands a model asks for.
+;;    Writes   nowhere, except the project, a private home and a private
+;;             temp folder.
+;;    Reads    nothing in the home folder except the project, the private
+;;             home, and the programs pi needs (pi, Node, claude, codex).
+;;    Network  only through QuicksandSLS's firewall, which asks you about
+;;             each new site. Nothing in.
+;;    Services only the macOS services in the list below.
+;;
+;;  Everything pi starts (`claude -p`, `codex exec -`, git, scripts) inherits
+;;  this policy and can't leave it.
+;;
+;;  WHAT IT CAN'T STOP: a site you allow can receive anything pi can read (the
+;;  project and the sign-ins in the private home). The firewall sees the site's
+;;  name, not what is sent.
+;;
+;;  Parameters, all supplied by pi-sandboxed, all resolved paths:
+;;    HOME        your real home folder
+;;    WORKSPACE   the project folder pi was started in
+;;    PI_HOME     private home (~/.pi-sandbox/home), $HOME inside the sandbox
+;;    PI_TMP      private temp folder (~/.pi-sandbox/tmp)
+;;    PI_BIN      links to the programs below (~/.pi-sandbox/bin)
+;;    PI_DIR      pi's source checkout and build
+;;    NODE_ROOT   Node's install folder
+;;    CLAUDE_ROOT, CODEX_ROOT   their install folders (PI_DIR if missing)
+;;    FIREWALL_PORT  pi's own port of the firewall proxy on 127.0.0.1
+;;    TTY         the terminal pi runs in (/dev/null if none)
+;;    STDIN_FILE, STDOUT_FILE, STDERR_FILE   files you redirected pi's input
+;;                or output to (/dev/null if none)
+;; ------------------------------------------------------------------
+(version 1)
+
+(allow default)
+
+;;; Homedir-relative path filters (from Apple's pattern)
+(define (home-subpath home-relative-subpath)
+  (subpath (string-append (param "HOME") home-relative-subpath)))
+
+(define (home-literal home-relative-literal)
+  (literal (string-append (param "HOME") home-relative-literal)))
+
+(define (home-regex home-relative-regex)
+  (regex (string-append "^" (regex-quote (param "HOME")) home-relative-regex)))
+
+;; Matches at the top of the project.
+(define (project-regex project-relative-regex)
+  (regex (string-append "^" (regex-quote (param "WORKSPACE")) "/" project-relative-regex)))
+
+;; Matches at any depth in the project.
+(define (workspace-regex workspace-relative-regex)
+  (regex (string-append "^" (regex-quote (param "WORKSPACE")) "/(.*/)?" workspace-relative-regex)))
+
+;; ══════════════════════════════════════════════════════════════════
+;; FILES — deny, then allow what pi needs
+;; ══════════════════════════════════════════════════════════════════
+(deny file-write*)
+(deny file-link)
+
+;; Other people's files, other disks and the shared temp folders (which hold
+;; other apps' sockets and scratch files) are hidden along with the home folder.
+(deny file-read*
+  (home-subpath "")
+  (subpath "/Users")
+  (subpath "/Volumes")
+  (subpath "/private/tmp")
+  (subpath "/private/var/tmp")
+  (subpath "/private/var/folders"))
+
+;; Resolving a path looks at each folder above it: names and dates only,
+;; not listings.
+(allow file-read-metadata
+  (path-ancestors (param "WORKSPACE"))
+  (path-ancestors (param "PI_HOME"))
+  (path-ancestors (param "PI_DIR"))
+  (path-ancestors (param "NODE_ROOT"))
+  (path-ancestors (param "CLAUDE_ROOT"))
+  (path-ancestors (param "CODEX_ROOT")))
+
+;; Files you redirected with < or >: size and dates only. They are already
+;; open, but Node looks at them when it starts and crashes if it can't.
+(allow file-read-metadata
+  (literal (param "STDIN_FILE"))
+  (literal (param "STDOUT_FILE"))
+  (literal (param "STDERR_FILE")))
+
+;; The project, and pi's private home and temp folder. The home holds pi's,
+;; Claude Code's and Codex's settings, sign-ins and sessions.
+(allow file-read* file-write* file-link
+  (subpath (param "WORKSPACE"))
+  (subpath (param "PI_HOME"))
+  (subpath (param "PI_TMP")))
+
+;; Programs: read and run, never write.
+(allow file-read*
+  (subpath (param "PI_BIN"))
+  (subpath (param "PI_DIR"))
+  (subpath (param "NODE_ROOT")))
+
+;; To let pi use other tools from your home folder, add their folders here.
+;; Add the narrowest one that works: ~/.cargo holds a registry token,
+;; ~/.cargo/bin doesn't.
+;; (allow file-read*
+;;   (home-subpath "/.cargo/bin")
+;;   (home-subpath "/.rustup/toolchains")
+;;   (home-subpath "/.pyenv/versions"))
+
+;; Devices that command-line programs write to.
+(allow file-write*
+  (literal "/dev/null")
+  (literal "/dev/zero")
+  (literal "/dev/tty")
+  (literal "/dev/ptmx")
+  (literal "/dev/dtracehelper")
+  (subpath "/dev/fd"))
+
+;; Terminals: only the one pi runs in, and ones it opens itself. Another
+;; terminal's device would let it read what you type there.
+(deny file-read* file-write* file-ioctl
+  (regex #"^/dev/ttys[0-9]+$"))
+(allow file-read* file-write* file-ioctl
+  (literal (param "TTY"))
+  (require-all
+    (regex #"^/dev/ttys[0-9]+$")
+    (extension "com.apple.sandbox.pty")))
+
+;; No typing into a terminal (TIOCSTI). The shell pi was started from would
+;; run the typed text as a command after pi exits, outside the sandbox.
+;; Must stay after the allow above. Other terminal calls, such as raw mode
+;; and the window size, still work.
+(deny file-ioctl (ioctl-command TIOCSTI))
+
+;; ══════════════════════════════════════════════════════════════════
+;; PROJECT — files that run code outside the sandbox
+;; ══════════════════════════════════════════════════════════════════
+;; You (or your editor, git or another agent) will use this project outside
+;; the sandbox. These files make those programs run commands, so pi can read
+;; them but not change them. Letters are matched in either case because the
+;; disk usually ignores case.
+;;
+;; Git: hooks and config run commands. `.git` itself can't be created, moved
+;; or replaced, or a new one with its own hooks could take its place. So
+;; `git init`, `git clone` into the project, `git remote add` and setting an
+;; upstream branch fail in here; commit, branch, merge and fetch work.
+(define protected-git
+  (require-any
+    (workspace-regex "\\.[Gg][Ii][Tt]$")
+    (workspace-regex "\\.[Gg][Ii][Tt]/([Mm][Oo][Dd][Uu][Ll][Ee][Ss]/(.*/)?|[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]+/)?([Hh][Oo][Oo][Kk][Ss](/.*)?|[Cc][Oo][Nn][Ff][Ii][Gg](\\.worktree)?|[Cc][Oo][Mm][Mm][Oo][Nn][Dd][Ii][Rr])$")))
+
+;; Agents, editors and direnv: settings with hooks, MCP servers, extensions,
+;; tasks. Top of the project only, because npm packages ship such folders.
+;; pi's own `pi install -l` writes to .pi, so run that outside.
+(define protected-tools
+  (require-any
+    (project-regex "\\.([Cc][Ll][Aa][Uu][Dd][Ee]|[Cc][Oo][Dd][Ee][Xx]|[Pp][Ii]|[Cc][Uu][Rr][Ss][Oo][Rr]|[Gg][Ee][Mm][Ii][Nn][Ii]|[Oo][Pp][Ee][Nn][Cc][Oo][Dd][Ee]|[Vv][Ss][Cc][Oo][Dd][Ee]|[Ii][Dd][Ee][Aa]|[Zz][Ee][Dd])(/.*)?$")
+    (project-regex "(\\.[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]|[Oo][Pp][Ee][Nn][Cc][Oo][Dd][Ee]\\.[Jj][Ss][Oo][Nn][Cc]?|\\.[Ee][Nn][Vv][Rr][Cc])$")))
+
+;; file-link too: a hard link to a hook could be written through.
+(deny file-write* file-link protected-git)
+(deny file-write* file-link protected-tools)
+
+;; Submodules and worktrees keep hooks and config in here too. Their folders
+;; can't be moved away, edited and moved back.
+(deny file-write-unlink
+  (require-all
+    (workspace-regex "\\.[Gg][Ii][Tt]/([Mm][Oo][Dd][Uu][Ll][Ee][Ss]|[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss])(/.*)?$")
+    (vnode-type DIRECTORY)))
+
+;; The project and the private home can't be moved or replaced either.
+(deny file-write-unlink
+  (literal (param "WORKSPACE"))
+  (literal (param "PI_HOME"))
+  (literal (param "PI_TMP")))
+
+;; NOT COVERED: subfolders pi creates. It can make a folder in its private
+;; home with its own .git or .claude and move it into the project. Look
+;; inside a new subfolder before you run git or an agent in it.
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Other agents' real homes (tokens, MCP keys, transcripts, hooks)
+;; ══════════════════════════════════════════════════════════════════
+;; Already hidden with the home folder. Repeated here, and for the groups
+;; below, so they stay blocked if you open more of the home folder above.
+(deny file-read* file-write* file-link
+  (home-subpath "/.claude")
+  (home-regex "/\\.claude\\.json.*$")
+  (home-subpath "/.config/claude")
+  (home-subpath "/.codex")
+  (home-subpath "/.pi")
+  (home-subpath "/.cursor")
+  (home-subpath "/.gemini")
+  (home-subpath "/.config/opencode")
+  (home-subpath "/.local/share/opencode"))
+
+;; Claude Code and Codex, the programs. After the deny above because Codex's
+;; installer can put its program inside ~/.codex.
+(allow file-read*
+  (subpath (param "CLAUDE_ROOT"))
+  (subpath (param "CODEX_ROOT")))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Web browser storage (cookies, local storage, IndexedDB,
+;;        saved passwords, history, session data)
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  ;; Chromium-based browsers
+  (home-subpath "/Library/Application Support/Google/Chrome")
+  (home-subpath "/Library/Application Support/Chromium")
+  (home-subpath "/Library/Application Support/BraveSoftware")
+  (home-subpath "/Library/Application Support/Microsoft Edge")
+  (home-subpath "/Library/Application Support/Arc")
+  (home-subpath "/Library/Application Support/Vivaldi")
+  (home-subpath "/Library/Application Support/com.operasoftware.Opera")
+  (home-subpath "/Library/Application Support/com.operasoftware.OperaGX")
+  (home-subpath "/Library/Application Support/Opera Software")
+  (home-subpath "/Library/Application Support/Yandex/YandexBrowser")
+  (home-subpath "/Library/Application Support/Sidekick")
+  ;; Firefox-based browsers
+  (home-subpath "/Library/Application Support/Firefox")
+  (home-subpath "/Library/Application Support/Waterfox")
+  (home-subpath "/Library/Application Support/librewolf")
+  (home-subpath "/Library/Application Support/Floorp")
+  (home-subpath "/Library/Application Support/zen")
+  (home-subpath "/Library/Application Support/TorBrowser-Data")
+  (home-subpath "/Library/Application Support/Mullvad/mullvadbrowser")
+  ;; Safari / WebKit-based browsers
+  (home-subpath "/Library/Safari")
+  (home-subpath "/Library/WebKit")
+  (home-subpath "/Library/Containers/com.apple.Safari")
+  (home-subpath "/Library/Application Support/Orion")
+  ;; Container-sandboxed browsers
+  (home-subpath "/Library/Containers/com.duckduckgo.macos.browser")
+  (home-subpath "/Library/Containers/org.torproject.torbrowser")
+  ;; System-level cookies
+  (home-subpath "/Library/Cookies"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — SSH keys
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.ssh"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Cloud credentials (AWS, Google Cloud, Azure, Cloudflare, Oracle,
+;;        DigitalOcean, Hetzner, Alibaba, IBM, Fly.io, Vercel, Kubernetes)
+;;        and ~/.netrc. Their CLIs (aws, gcloud, kubectl, wrangler...)
+;;        won't be signed in inside the app; that's intended.
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.aws")
+  (home-subpath "/.config/gcloud")
+  (home-subpath "/.azure")
+  (home-subpath "/Library/Preferences/.wrangler")
+  (home-subpath "/.wrangler")
+  (home-subpath "/.cloudflared")
+  (home-subpath "/.oci")
+  (home-subpath "/Library/Application Support/doctl")
+  (home-subpath "/.config/doctl")
+  (home-subpath "/.config/hcloud")
+  (home-subpath "/.aliyun")
+  (home-subpath "/.bluemix")
+  (home-subpath "/.fly")
+  (home-subpath "/Library/Application Support/com.vercel.cli")
+  (home-subpath "/.kube")
+  (home-literal "/.netrc"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — GitHub credentials and keychains
+;; ══════════════════════════════════════════════════════════════════
+;; Keychain contents are read from the keychain files, so blocking the files
+;; blocks the keychains even though the service (SecurityServer) is allowed
+;; below. gh isn't signed in here, and git can't push to a private remote.
+(deny file-read* file-write*
+  (subpath "/Library/Keychains")
+  (home-subpath "/Library/Keychains")
+  (home-subpath "/.config/gh")
+  (home-literal "/.git-credentials"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Password managers
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password")
+  (home-subpath "/Library/Application Support/1Password")
+  (home-subpath "/Library/Application Support/Bitwarden")
+  (home-subpath "/.config/op"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; NETWORK
+;; ══════════════════════════════════════════════════════════════════
+;; Out: only pi's own port of QuicksandSLS's firewall proxy, as in the app
+;; copies (FirewallRules.sandboxRules). The proxy checks each host against
+;; pi's rules in QuicksandSLS and asks you about new ones, local model servers
+;; included. A program that ignores the proxy settings can't connect at all.
+;; No DNS lookups either, which could carry data out: the proxy resolves names.
+;; Unix sockets such as Docker's, tmux's and the SSH agent's are refused; they
+;; would all give a way out of the sandbox.
+;;
+;; In: nothing. Seatbelt can't limit a listener to this Mac (`localhost`
+;; matches 0.0.0.0 too), so test servers can't run in here, and sign-ins
+;; that wait for a browser need the paste-a-code or device-code way.
+(deny network*)
+(allow network-outbound
+  (remote ip (string-append "localhost:" (param "FIREWALL_PORT"))))
+
+;; Sockets between pi's own programs, in its private folders.
+(allow network*
+  (subpath (param "PI_HOME"))
+  (subpath (param "PI_TMP")))
+
+;; To let pi run test servers, uncomment. Other computers on your network may
+;; then reach them, and pi can reach every server on this Mac unasked.
+;; (allow network-bind network-inbound (local ip "*:*"))
+;; (allow network-outbound (remote ip "localhost:*"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; SERVICES AND OTHER PROCESSES
+;; ══════════════════════════════════════════════════════════════════
+;; macOS services pi and its programs may talk to. Leaving the rest out is
+;; what blocks the clipboard, the screen and keyboard, opening apps, the
+;; Shortcuts app and Spotlight.
+(deny mach-lookup)
+(allow mach-lookup
+  ;; User names (`id`, Node's os.userInfo)
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  ;; Checking HTTPS certificates. Codex trusts no server without
+  ;; SecurityServer. trustd is kept for programs that use Apple's TLS.
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent")
+  (global-name "com.apple.SecurityServer")
+  ;; Watching files for changes (Node's recursive fs.watch)
+  (global-name "com.apple.FSEvents"))
+
+;; To let pi copy to and paste images from the clipboard, uncomment. It can
+;; then also read passwords you copy.
+;; (allow mach-lookup (global-name "com.apple.pasteboard.1"))
+
+;; Password managers, in case you allow more services above. Regexes because
+;; some names start with a Team ID.
+(deny mach-lookup
+  (global-name-regex #"(^|\.)com\.1password")
+  (global-name-regex #"(^|\.)com\.agilebits")
+  (global-name-regex #"(^|\.)com\.bitwarden")
+  (global-name-regex #"(^|\.)org\.keepassxc")
+  (global-name-regex #"(^|\.)com\.dashlane")
+  (global-name-regex #"(^|\.)com\.lastpass")
+  (global-name-regex #"(^|\.)me\.proton\.pass"))
+
+;; Ways to have something else run a command outside the sandbox.
+(deny lsopen)
+(deny appleevent-send)
+(deny job-creation)
+(deny user-preference-write)
+
+;; Other processes: no signals to them, no looking into them.
+(deny signal)
+(allow signal (target same-sandbox))
+(deny process-info*)
+(allow process-info* (target same-sandbox))
+(deny mach-priv-task-port)
