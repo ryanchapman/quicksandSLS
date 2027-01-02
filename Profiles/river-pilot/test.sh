@@ -1,6 +1,6 @@
 #!/bin/bash
 # Checks policy.sb on macOS with a throwaway home. Doesn't need River Pilot and doesn't start it.
-# Changes nothing of yours.
+# Changes nothing of yours, except that it may briefly add a made-up settings file, which it removes.
 #
 #   Profiles/river-pilot/test.sh
 set -uo pipefail
@@ -80,7 +80,7 @@ echo "== Starts"
 allow "a shell" /bin/sh -c true
 [ "$fail" = 0 ] || { echo "The policy did not load. Stopping."; exit 1; }
 allow "the app starts itself, and a shell starts it (the daemon's restart loop)" "$root/river-pilot" run /bin/sh -c "'$root/river-pilot' run /usr/bin/true"
-allow "ps, which the daemon uses" /bin/ps -o pid= -p 1
+deny "ps and other setuid programs (macOS refuses them in any sandbox)" /bin/ps -o pid= -p 1
 
 echo "== Files"
 allow "write the project" /bin/sh -c 'echo x >new && rm new'
@@ -127,8 +127,13 @@ deny "launchctl submit" launchctl submit -l ai.river.pilot.test -- /usr/bin/true
 launchctl remove ai.river.pilot.test 2>/dev/null
 deny "signal a program outside" "$root/other" signal $$
 allow "signal a program inside" /bin/sh -c "sleep 5 & '$root/other' signal \$!"
-deny "change another app's settings" defaults write com.example.river-pilot-test x 1
-defaults delete com.example.river-pilot-test >/dev/null 2>&1
+# macOS's preferences service writes to your real home whatever HOME says, and checks the policy's rules for that
+# path. So this one check uses your real home as HOME, with a made-up settings name that is removed again.
+domain=com.example.river-pilot-test.$$
+out=$(sandbox-exec -f "$policy" -D HOME="$HOME" -D TMPDIR="$T" -D SRC_ROOT="$S" -D EXECUTABLE="$root/river-pilot" defaults write "$domain" x 1 2>&1)
+sleep 1
+if [ "$(defaults read "$domain" x 2>/dev/null)" = 1 ]; then result no "should be denied: change another app's settings"; else result ok "denied:  change another app's settings"; fi
+defaults delete "$domain" >/dev/null 2>&1; rm -f "$HOME/Library/Preferences/$domain.plist"
 allow "the app reaches the clipboard" "$root/river-pilot" mach com.apple.pasteboard.1
 deny "a command reaches the clipboard" "$root/other" mach com.apple.pasteboard.1
 deny "the simulator service" "$root/river-pilot" mach com.apple.CoreSimulator.CoreSimulatorService

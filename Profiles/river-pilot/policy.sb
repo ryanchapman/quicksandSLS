@@ -354,6 +354,10 @@
 (deny mach-lookup
   (global-name-regex #"^com\.apple\.CoreSimulator\."))
 
+;; macOS refuses setuid programs such as ps and sudo in any sandbox. The daemon
+;; runs ps only to tell whether an old process is still exiting, and carries on
+;; without it (daemon/src/owner.rs).
+
 ;; Settings of other apps and of macOS.
 (deny user-preference-write)
 (allow user-preference-write
