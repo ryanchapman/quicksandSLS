@@ -59,6 +59,7 @@ for selects that profile automatically. Dropping your own `.sb` file switches ba
 | Craft Anything | `ai.storyteller.craft-anything` | [Profiles/craft-anything/policy.sb](Profiles/craft-anything/policy.sb) |
 | T3 Code | `com.t3tools.t3code` | [Profiles/t3code/policy.sb](Profiles/t3code/policy.sb) |
 | Pi Roam | `com.earendil.pi-roam`, `com.earendil.pi-roam.dev` | [Profiles/pi-roam/policy.sb](Profiles/pi-roam/policy.sb) |
+| River Pilot | `ai.river.pilot`, `ai.river.pilot.dev` | [Profiles/river-pilot/policy.sb](Profiles/river-pilot/policy.sb) |
 
 `Profiles/pi` is different: pi runs in the terminal, so it has a launcher instead of a
 `profile.json` and doesn't show up in the window. See [pi](#pi-a-sandboxed-terminal-agent).
@@ -218,6 +219,59 @@ to a host you allow.
 What it doesn't stop: a host you allow can receive anything the app can read, which includes the
 sign-ins saved in Pi Roam. A command an agent runs can listen on your network, because Seatbelt
 can't limit a listener to this Mac.
+
+### River Pilot: a separate, sandboxed copy
+
+[River Pilot](https://github.com/riverai-org/river-pilot) is a Mac app that runs coding agents. The
+profile was written from its source at commit `2b10fd1249`, which was also searched for malware,
+telemetry and phone-home code; see [AUDIT.md](Profiles/river-pilot/AUDIT.md). The published app
+can't be compared with that source, so the audit doesn't cover it.
+
+Get `River Pilot.app` from its [releases](https://github.com/riverai-org/river-pilot/releases), and
+don't open it: on its own it installs LaunchAgents and updates itself. Drop it on QuicksandSLS, turn
+on the **network firewall** and build. A build of your own works too, once it has a signature
+(`codesign --force --deep --sign - "River Pilot.app"`).
+
+- **Its own home:** settings, threads and sign-ins are in `~/.river-pilot-sandboxed`, apart from a
+  normal installation, which the copy can't read. With that folder set, River Pilot installs no
+  LaunchAgents and doesn't update itself. To update, build the copy again from a newer download.
+- **First start:** setup can't make its usual folder, `~/River Pilot`, and asks for one. Choose one
+  in your source tree (`SRC_ROOT`).
+- **Files:** it can change only that home and your source tree, where git hooks and config, and
+  `.claude`, `.codex`, `.agents`, `.vscode`, `.mcp.json`, `.envrc` and similar at the top of each
+  project, are read-only. So run `git init`, `git clone` and `git remote add` outside.
+- **API keys:** the keychain is blocked, so a key typed in Settings won't be kept. Put it in a file
+  and name the file in `~/.river-pilot-sandboxed/config/config.toml`:
+
+  ```toml
+  [[providers]]
+  id = "openai"
+  name = "OpenAI"
+  preset = "openai"
+  api = "responses"
+  baseUrl = "https://api.openai.com/v1"
+  auth = "bearer"
+  credential = "file:/Users/you/.river-pilot-sandboxed/openai.key"
+  ```
+
+  A local model server needs `credential = "none"` and an Allow in the firewall.
+- **Signing in with a browser** (ChatGPT, for example) doesn't work as shipped, because the copy can't
+  open anything outside itself. The policy says which line to uncomment while you sign in, and why
+  to put it back.
+- **Blocked from the start:** `api.mixpanel.com` (usage analytics), `river.ai` and
+  `riverusercontent.com` (River's accounts, models, sharing and the offer that setup asks for), and
+  `iroh.link` (phone relays). To use River's own models, change the `*.river.ai` rule to Allow on
+  the copy's page.
+- **Browser tabs go around the firewall.** A web link you click in River Pilot opens in a tab inside
+  it, which macOS loads outside the sandbox. The app's own window loads nothing from the internet.
+- **Doesn't work:** phones, links to other computers over SSH, the iOS Simulator, GitHub features
+  that need `gh` signed in, and importing threads or skills from Claude Code, Codex or Cursor.
+- **After you quit,** its daemon and running agents carry on. They keep the policy they started with,
+  so before applying changes or rebuilding, stop them:
+  `pkill -f "$HOME/.river-pilot-sandboxed"; pkill -f "Helpers/River Pilot.app/Contents/MacOS"`.
+
+A host you allow can receive anything the app can read, which includes its own sign-ins and key
+files. [test.sh](Profiles/river-pilot/test.sh) checks the policy with a throwaway home.
 
 ### pi: a sandboxed terminal agent
 

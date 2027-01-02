@@ -1,0 +1,24 @@
+{
+  "name": "River Pilot",
+  "description": "For River Pilot, the coding agent app from river.ai. Keeps its settings, threads and sign-ins in ~/.river-pilot-sandboxed, apart from a normal installation, and turns off its updater and LaunchAgents. Writes only there and in your source tree, except files there that run code outside the sandbox (git hooks and config, .claude, .vscode and similar) and the QuicksandSLS source. Can't read other agents' homes, Documents, Desktop, Downloads and other personal folders, browser data, SSH keys, cloud and GitHub credentials, keychains or password managers. Can't open files, links or other apps outside itself. Blocks its usage analytics, River's own services and the phone relays. Has no network without the firewall. Browser tabs inside River Pilot go around the firewall.",
+  "bundleIDs": [
+    "ai.river.pilot",
+    "ai.river.pilot.dev"
+  ],
+  "policy": "policy.sb",
+  "params": {
+    "SRC_ROOT": "~/src"
+  },
+  "launchArgs": [],
+  "chromiumHelpers": false,
+  "keepSignature": true,
+  "blockedHosts": [
+    "api.mixpanel.com",
+    "*.river.ai",
+    "*.riverusercontent.com",
+    "*.iroh.link"
+  ],
+  "env": {
+    "RIVER_PILOT_HOME": "~/.river-pilot-sandboxed"
+  }
+}
