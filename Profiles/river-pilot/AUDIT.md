@@ -41,3 +41,12 @@ Audit again only when the commit changes, starting from `git diff` against the l
   described, but it wasn't rebuilt from source) and `gradle-wrapper.jar`.
 - The iPhone and Android apps.
 - The published app, which can't be compared with the source.
+
+## The published app, tried in the sandbox
+
+On 2 January 2027, release `river-pilot/270102-97451454` ran as a sandboxed copy on macOS 26.5.2.
+`River-Pilot.dmg` has SHA-256 `9c3efc83c16dcf41de0d81ad8dab5ded9b53f26f7d09a7eb45a5c2b82010d796` and
+is signed and notarized for River AI LLC (`ZCX85GT9A2`). The window opened, the daemon started and
+the window reconnected to it, and no LaunchAgent was added. The firewall refused `services.river.ai`
+and `api.mixpanel.com`; the only other hosts tried were `localhost:1234` and `localhost:11434`.
+Not tried: sign-in, a model provider, agents, terminals, git and browser tabs.
