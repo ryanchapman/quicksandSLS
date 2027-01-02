@@ -1,0 +1,386 @@
+;; ------------------------------------------------------------------
+;;  River Pilot (ai.river.pilot), a Mac app that runs coding agents.
+;;  Written from its source at commit 2b10fd1249 (2 January 2027).
+;;
+;;  The app is a window and a daemon, both the same program. The daemon runs
+;;  the agents and any shell command a model asks for. All of it inherits this
+;;  policy and can't leave it. The daemon keeps running after you quit the app.
+;;
+;;  Strategy:
+;;    Writes   nowhere in the home folder except the source tree and River
+;;             Pilot's own folders.
+;;    Reads    not credentials, browser data, keychains, password managers,
+;;             other agents' homes, or personal folders such as Documents.
+;;    Network  build the copy with the firewall ON. It asks about each new
+;;             host. Without it this policy allows no outbound connections.
+;;
+;;  WHAT IT CAN'T STOP
+;;    - A host you allow can receive anything the app can read. The firewall
+;;      sees the host's name, not what is sent.
+;;    - A browser tab inside River Pilot is loaded by macOS's own WebKit
+;;      processes, which run outside every app's sandbox, so it goes around
+;;      the firewall. Clicking a web link opens one. The app's own window
+;;      loads nothing from the internet (its content security policy).
+;;    - Agents run in the same sandbox as the app, so a command can read the
+;;      sign-ins and key files River Pilot uses.
+;;    - Seatbelt can't stop a command from listening on your network
+;;      (`localhost` matches 0.0.0.0).
+;;    - Code an agent writes in the source tree runs unsandboxed if you run
+;;      it outside the app.
+;;
+;;  profile.json sets RIVER_PILOT_HOME, which moves the app's settings, data,
+;;  log and socket to ~/.river-pilot-sandboxed. With it set, River Pilot
+;;  installs no LaunchAgents, doesn't update itself and doesn't look for the
+;;  daemon of a normal installation (core/src/instance.rs, daemon/src/dirs.rs,
+;;  desktop/src-tauri/src/{hub,update}.rs).
+;;
+;;  Parameters: HOME, TMPDIR, EXECUTABLE (supplied by QuicksandSLS), SRC_ROOT.
+;; ------------------------------------------------------------------
+(version 1)
+
+(allow default)
+
+;;; Homedir-relative path filters (from Apple's pattern)
+(define (home-subpath home-relative-subpath)
+  (subpath (string-append (param "HOME") home-relative-subpath)))
+
+(define (home-literal home-relative-literal)
+  (literal (string-append (param "HOME") home-relative-literal)))
+
+(define (home-regex home-relative-regex)
+  (regex (string-append "^" (regex-quote (param "HOME")) home-relative-regex)))
+
+;; Matches at any depth in the source tree.
+(define (src-regex src-relative-regex)
+  (regex (string-append "^" (regex-quote (param "SRC_ROOT")) "/(.*/)?" src-relative-regex)))
+
+;; Matches at the top of the source tree and of each project in it.
+(define (project-regex project-relative-regex)
+  (regex (string-append "^" (regex-quote (param "SRC_ROOT")) "/([^/]+/)?" project-relative-regex)))
+
+;; ══════════════════════════════════════════════════════════════════
+;; HOME DIRECTORY — block writes by default, then allow required paths
+;; ══════════════════════════════════════════════════════════════════
+(deny file-write* (home-subpath ""))
+(deny file-link (home-subpath ""))
+
+;; Source trees are the only general-purpose read/write workspace. Setup wants
+;; to make ~/River Pilot for this; it is refused, and then asks for a folder.
+(allow file-read* file-write* file-link file-map-executable
+  (subpath (param "SRC_ROOT")))
+
+;; Short-lived state.
+(allow file-read* file-write* file-map-executable
+  (subpath (param "TMPDIR")))
+
+;; RIVER_PILOT_HOME: config, data (threads, sign-ins, worktrees), state, run.
+(allow file-read* file-write* file-link file-map-executable
+  (home-subpath "/.river-pilot-sandboxed"))
+
+;; The folders macOS gives the app and its web views, by bundle ID: .dev is a
+;; development build's. Only the app's own program may use them. A command
+;; could otherwise plant a saved browser tab that goes around the firewall.
+(define river-pilot-library
+  (require-any
+    (home-subpath "/Library/Caches/ai.river.pilot")
+    (home-subpath "/Library/Caches/ai.river.pilot.dev")
+    (home-subpath "/Library/HTTPStorages/ai.river.pilot")
+    (home-subpath "/Library/HTTPStorages/ai.river.pilot.dev")
+    (home-literal "/Library/HTTPStorages/ai.river.pilot.binarycookies")
+    (home-literal "/Library/HTTPStorages/ai.river.pilot.dev.binarycookies")
+    (home-subpath "/Library/WebKit/ai.river.pilot")
+    (home-subpath "/Library/WebKit/ai.river.pilot.dev")
+    (home-subpath "/Library/Saved Application State/ai.river.pilot.savedState")
+    (home-subpath "/Library/Saved Application State/ai.river.pilot.dev.savedState")
+    (home-regex "/Library/Preferences/ai\\.river\\.pilot(\\.dev)?\\.plist[^/]*$")))
+(deny file-read* river-pilot-library)
+(allow file-read* file-write*
+  (require-all river-pilot-library (process-path (param "EXECUTABLE"))))
+
+;; ══════════════════════════════════════════════════════════════════
+;; SOURCE TREE — files that run code outside the sandbox
+;; ══════════════════════════════════════════════════════════════════
+;; You, your editor, git and other agents use these projects outside the
+;; sandbox, and these files make those programs run commands. Agents can read
+;; them but not change them. Either case is matched because the disk usually
+;; ignores case.
+;;
+;; Git hooks and config. So `git init`, `git clone` into the source tree,
+;; `git remote add` and setting an upstream branch fail in here; commit,
+;; branch, merge, fetch and worktrees work. An existing .git folder can't be
+;; moved away and replaced either.
+(deny file-write* file-link
+  (src-regex "\\.[Gg][Ii][Tt]/([Mm][Oo][Dd][Uu][Ll][Ee][Ss]/(.*/)?|[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]/[^/]+/)?([Hh][Oo][Oo][Kk][Ss](/.*)?|[Cc][Oo][Nn][Ff][Ii][Gg](\\.worktree)?)$"))
+(deny file-write-unlink
+  (require-all
+    (src-regex "\\.[Gg][Ii][Tt](/([Mm][Oo][Dd][Uu][Ll][Ee][Ss]|[Ww][Oo][Rr][Kk][Tt][Rr][Ee][Ee][Ss]))?$")
+    (vnode-type DIRECTORY)))
+
+;; Agents, editors and direnv: settings with hooks, MCP servers, extensions,
+;; skills and tasks, at the top of the source tree and of each project.
+(deny file-write* file-link
+  (project-regex "\\.([Aa][Gg][Ee][Nn][Tt][Ss]|[Cc][Ll][Aa][Uu][Dd][Ee]|[Cc][Oo][Dd][Ee][Xx]|[Pp][Ii]|[Cc][Uu][Rr][Ss][Oo][Rr]|[Gg][Ee][Mm][Ii][Nn][Ii]|[Oo][Pp][Ee][Nn][Cc][Oo][Dd][Ee]|[Vv][Ss][Cc][Oo][Dd][Ee]|[Ii][Dd][Ee][Aa]|[Zz][Ee][Dd])(/.*)?$")
+  (project-regex "(\\.[Mm][Cc][Pp]\\.[Jj][Ss][Oo][Nn]|[Oo][Pp][Ee][Nn][Cc][Oo][Dd][Ee]\\.[Jj][Ss][Oo][Nn][Cc]?|\\.[Ee][Nn][Vv][Rr][Cc])$"))
+
+;; The source of QuicksandSLS: you build and run it outside the sandbox, and it
+;; is what this sandbox is made of. Readable, not writable.
+(deny file-write* file-link
+  (regex (string-append "^" (regex-quote (param "SRC_ROOT")) "/[Qq][Uu][Ii][Cc][Kk][Ss][Aa][Nn][Dd][Ss][Ll][Ss][^/]*(/.*)?$")))
+(deny file-write-unlink (literal (param "SRC_ROOT")))
+
+;; NOT COVERED: new subfolders. An agent can create one that has its own .git
+;; or, below the top of a project, agent settings. Look inside a new subfolder
+;; before you run git or an agent in it.
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Other agents' real homes (tokens, MCP keys, transcripts, hooks)
+;; ══════════════════════════════════════════════════════════════════
+;; So River Pilot can't import threads from Claude Code, Codex or Cursor
+;; (harness/src/import.rs) or use the skills in ~/.claude and ~/.agents.
+(deny file-read* file-write*
+  (home-subpath "/.claude")
+  (home-regex "/\\.claude\\.json.*$")
+  (home-literal "/.claude.lock")
+  (home-subpath "/.config/claude")
+  (home-subpath "/.local/share/claude")
+  (home-subpath "/.local/state/claude")
+  (home-subpath "/.cache/claude")
+  (home-subpath "/.codex")
+  (home-subpath "/.agents")
+  (home-subpath "/.pi")
+  (home-subpath "/.pi-sandbox")
+  (home-subpath "/.pi-roam")
+  (home-subpath "/.t3")
+  (home-subpath "/.cursor")
+  (home-subpath "/.gemini")
+  (home-subpath "/.config/opencode")
+  (home-subpath "/.local/share/opencode")
+  (home-subpath "/Library/Application Support/Claude")
+  (home-subpath "/Library/Application Support/Codex"))
+
+;; To let agents use your skills (read only), uncomment:
+;; (allow file-read*
+;;   (home-subpath "/.agents/skills")
+;;   (home-subpath "/.claude/skills"))
+
+;; A normal installation of River Pilot, and one you renamed: threads, sign-ins
+;; and the socket of a daemon that isn't sandboxed.
+(deny file-read* file-write*
+  (home-subpath "/.config/river-pilot")
+  (home-subpath "/.config/river-pilot-dev")
+  (home-subpath "/.local/share/river-pilot")
+  (home-subpath "/.local/share/river-pilot-dev")
+  (home-subpath "/.local/share/river-pilot-instances")
+  (home-subpath "/.local/share/river-pilot-shared-clients")
+  (home-subpath "/.local/state/river-pilot")
+  (home-subpath "/.local/state/river-pilot-dev")
+  (home-subpath "/Library/Application Support/ai.river.pilot")
+  (home-subpath "/Library/Application Support/ai.river.pilot.dev"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Personal folders
+;; ══════════════════════════════════════════════════════════════════
+;; Not needed by the app. Attach a file by copying it into the source tree.
+(deny file-read* file-write*
+  (home-subpath "/Desktop")
+  (home-subpath "/Documents")
+  (home-subpath "/Downloads")
+  (home-subpath "/Movies")
+  (home-subpath "/Music")
+  (home-subpath "/Pictures")
+  (home-subpath "/.Trash")
+  (home-subpath "/Library/Accounts")
+  (home-subpath "/Library/Application Support/AddressBook")
+  (home-subpath "/Library/Application Support/MobileSync")
+  (home-subpath "/Library/Calendars")
+  (home-subpath "/Library/CloudStorage")
+  (home-subpath "/Library/Mail")
+  (home-subpath "/Library/Messages")
+  (home-subpath "/Library/Mobile Documents")
+  (home-subpath "/Library/Group Containers/group.com.apple.notes"))
+
+;; To attach files from Downloads and save files there, uncomment:
+;; (allow file-read* file-write*
+;;   (home-subpath "/Downloads"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Web browser storage (cookies, local storage, IndexedDB,
+;;        saved passwords, history, session data)
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  ;; Chromium-based browsers
+  (home-subpath "/Library/Application Support/Google/Chrome")
+  (home-subpath "/Library/Application Support/Chromium")
+  (home-subpath "/Library/Application Support/BraveSoftware")
+  (home-subpath "/Library/Application Support/Microsoft Edge")
+  (home-subpath "/Library/Application Support/Arc")
+  (home-subpath "/Library/Application Support/Vivaldi")
+  (home-subpath "/Library/Application Support/com.operasoftware.Opera")
+  (home-subpath "/Library/Application Support/com.operasoftware.OperaGX")
+  (home-subpath "/Library/Application Support/Opera Software")
+  (home-subpath "/Library/Application Support/Yandex/YandexBrowser")
+  (home-subpath "/Library/Application Support/Sidekick")
+  ;; Firefox-based browsers
+  (home-subpath "/Library/Application Support/Firefox")
+  (home-subpath "/Library/Application Support/Waterfox")
+  (home-subpath "/Library/Application Support/librewolf")
+  (home-subpath "/Library/Application Support/Floorp")
+  (home-subpath "/Library/Application Support/zen")
+  (home-subpath "/Library/Application Support/TorBrowser-Data")
+  (home-subpath "/Library/Application Support/Mullvad/mullvadbrowser")
+  ;; Safari / WebKit-based browsers
+  (home-subpath "/Library/Safari")
+  (home-subpath "/Library/WebKit")
+  (home-subpath "/Library/Containers/com.apple.Safari")
+  (home-subpath "/Library/Application Support/Orion")
+  ;; Container-sandboxed browsers
+  (home-subpath "/Library/Containers/com.duckduckgo.macos.browser")
+  (home-subpath "/Library/Containers/org.torproject.torbrowser")
+  ;; System-level cookies
+  (home-subpath "/Library/Cookies"))
+
+;; River Pilot's own web view storage, which the WebKit rule above covers too.
+(allow file-read* file-write*
+  (require-all river-pilot-library (process-path (param "EXECUTABLE"))))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Cloud credentials (AWS, Google Cloud, Azure, Cloudflare, Oracle,
+;;        DigitalOcean, Hetzner, Alibaba, IBM, Fly.io, Vercel, Kubernetes)
+;;        and ~/.netrc. Their CLIs (aws, gcloud, kubectl, wrangler...)
+;;        won't be signed in inside the app; that's intended.
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.aws")
+  (home-subpath "/.config/gcloud")
+  (home-subpath "/.azure")
+  (home-subpath "/Library/Preferences/.wrangler")
+  (home-subpath "/.wrangler")
+  (home-subpath "/.cloudflared")
+  (home-subpath "/.oci")
+  (home-subpath "/Library/Application Support/doctl")
+  (home-subpath "/.config/doctl")
+  (home-subpath "/.config/hcloud")
+  (home-subpath "/.aliyun")
+  (home-subpath "/.bluemix")
+  (home-subpath "/.fly")
+  (home-subpath "/Library/Application Support/com.vercel.cli")
+  (home-subpath "/.kube")
+  (home-literal "/.netrc"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — SSH keys (so River Pilot can't link to other computers over SSH)
+;; ══════════════════════════════════════════════════════════════════
+(deny file-read* file-write*
+  (home-subpath "/.ssh"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — GitHub credentials and keychains
+;; ══════════════════════════════════════════════════════════════════
+;; Keychain contents are read from the keychain files, so blocking the files
+;; blocks the keychains even though the keychain service is reachable. River
+;; Pilot puts API keys typed in Settings in the login keychain
+;; (core/src/api_keys.rs), so those won't be kept here: use a key file (see
+;; the README). Its sign-ins are files in its own data folder.
+(deny file-read* file-write*
+  (subpath "/Library/Keychains")
+  (home-subpath "/Library/Keychains")
+  (home-subpath "/.config/gh")
+  (home-literal "/.git-credentials")
+  (home-literal "/.npmrc")
+  (home-subpath "/.docker")
+  (home-subpath "/.gnupg"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; DENY — Password managers
+;; ══════════════════════════════════════════════════════════════════
+;; Vaults and IPC sockets. 1Password's folders carry a Team ID prefix
+;; (currently 2BUA8C4S2C), hence the regex.
+(deny file-read* file-write*
+  (home-regex "/Library/Group Containers/[A-Za-z0-9]+\\.com\\.1password")
+  (home-subpath "/Library/Application Support/1Password")
+  (home-subpath "/Library/Application Support/Bitwarden")
+  (home-subpath "/.config/op"))
+;; Their mach services. A regex, not global-name-prefix: some are registered
+;; under a Team ID (2BUA8C4S2C.com.1password.browser-helper), which a
+;; "com.1password" prefix doesn't match (tested). Only 1Password's names
+;; were checked on a real Mac; the others are each vendor's domain.
+(deny mach-lookup
+  (global-name-regex #"(^|\.)com\.1password")
+  (global-name-regex #"(^|\.)com\.agilebits")
+  (global-name-regex #"(^|\.)com\.bitwarden")
+  (global-name-regex #"(^|\.)org\.keepassxc")
+  (global-name-regex #"(^|\.)com\.dashlane")
+  (global-name-regex #"(^|\.)com\.lastpass")
+  (global-name-regex #"(^|\.)me\.proton\.pass"))
+
+;; ══════════════════════════════════════════════════════════════════
+;; LOCAL SOCKETS
+;; ══════════════════════════════════════════════════════════════════
+;; No network without QuicksandSLS's firewall, whose rules come after these and
+;; allow only its own port. Hosts are blocked by the firewall (`blockedHosts` in
+;; profile.json), because Seatbelt can't match host names. Connections to phones
+;; (Iroh, over UDP) can't use the firewall's proxy, so they don't work.
+(deny network-outbound (remote ip "*:*"))
+
+;; Programs outside the sandbox that would run commands or sign in for whoever
+;; connects: Docker, tmux, editors, the SSH agent, an unsandboxed River Pilot.
+;; The firewall covers only IP connections, so these are refused here.
+(deny network-outbound
+  (home-subpath "")
+  (subpath "/private/tmp")
+  (literal "/private/var/run/docker.sock")
+  (regex #"^/private/var/run/com\.apple\.launchd\.[^/]+/")
+  (require-all
+    (subpath (param "TMPDIR"))
+    (regex #"/(vscode-|cursor-|zed|com\.apple\.launchd|ssh-|tmux|nvim)[^/]*(/.*)?$")))
+
+;; The daemon's own socket (run/daemon.sock), and test programs' in the source
+;; tree.
+(allow network-outbound
+  (home-subpath "/.river-pilot-sandboxed")
+  (subpath (param "SRC_ROOT")))
+
+;; ══════════════════════════════════════════════════════════════════
+;; OTHER PROCESSES — ways to have something else run a command
+;; ══════════════════════════════════════════════════════════════════
+(deny appleevent-send)
+(deny job-creation)
+(deny file-write*
+  (subpath "/private/var/at")
+  (home-subpath "/Library/LaunchAgents"))
+
+;; The iOS Simulator runs programs for whoever asks, outside this sandbox
+;; (`simctl spawn`). So River Pilot's simulator feature doesn't work.
+(deny mach-lookup
+  (global-name-regex #"^com\.apple\.CoreSimulator\."))
+
+;; Settings of other apps and of macOS.
+(deny user-preference-write)
+(allow user-preference-write
+  (preference-domain "ai.river.pilot")
+  (preference-domain "ai.river.pilot.dev"))
+
+;; No typing into a terminal it didn't open, no signals to other programs, no
+;; looking into their memory.
+(deny file-ioctl (ioctl-command TIOCSTI))
+(deny signal)
+(allow signal (target same-sandbox))
+(deny mach-priv-task-port)
+
+;; Opening links, files and other apps, all of it, because what is opened runs
+;; outside the sandbox. The app can't be excepted: its window opens any file the
+;; daemon names (`open_external` in core/src/files.rs), a command can ask the
+;; daemon, and the window uses /usr/bin/open, which a command can run too.
+;; Web links you click open in River Pilot's own browser tabs instead.
+(deny lsopen)
+
+;; Signing in to a provider needs your browser. To sign in, uncomment this,
+;; apply the changes, sign in with no agent running, then put it back:
+;; (allow lsopen)
+
+;; The clipboard: only the app's own program, so that a command can't read a
+;; password you copied.
+(deny mach-lookup
+  (require-all
+    (global-name "com.apple.pasteboard.1")
+    (require-not (process-path (param "EXECUTABLE")))))
